@@ -1,20 +1,32 @@
 import { data, redirect } from "react-router";
-import { sendOtpSchema, verifyOtpSchema, type OtpPurpose } from "@shared";
+import {
+  loginAuthSchema,
+  signupAuthSchema,
+  type AuthUser,
+} from "@shared";
 import {
   appendSetCookies,
   getCurrentUser,
-  sendOtp,
-  verifyOtp,
+  loginWithPassword,
+  signupWithPassword,
 } from "~/lib/api.server";
+
+export function resolveAuthenticatedRedirect(user: AuthUser): string {
+  if (!user.isOnboarded) {
+    return user.profile?.role ? "/onboarding/profile" : "/onboarding/role";
+  }
+  if (!user.profile?.companionPromptSeen) {
+    return "/onboarding/companion";
+  }
+  return "/app";
+}
 
 export async function guestOnlyLoader(request: Request) {
   const { user, setCookieHeaders } = await getCurrentUser(request);
   const headers = appendSetCookies(new Headers(), setCookieHeaders);
 
   if (user) {
-    throw redirect(user.isOnboarded ? "/dashboard" : "/onboarding/role", {
-      headers,
-    });
+    throw redirect(resolveAuthenticatedRedirect(user), { headers });
   }
 
   return data(null, { headers });
@@ -31,84 +43,98 @@ export async function requireAuthLoader(request: Request) {
   return data({ user }, { headers });
 }
 
-export async function authOtpAction(
+export async function requireOnboardedAppLoader(request: Request) {
+  const { user, setCookieHeaders } = await getCurrentUser(request);
+  const headers = appendSetCookies(new Headers(), setCookieHeaders);
+
+  if (!user) {
+    throw redirect("/login", { headers });
+  }
+
+  const next = resolveAuthenticatedRedirect(user);
+  if (next !== "/app") {
+    throw redirect(next, { headers });
+  }
+
+  return data({ user }, { headers });
+}
+
+export async function requireOnboardingStepLoader(
   request: Request,
-  fallbackPurpose: OtpPurpose,
+  step: "role" | "profile" | "companion",
+) {
+  const { user, setCookieHeaders } = await getCurrentUser(request);
+  const headers = appendSetCookies(new Headers(), setCookieHeaders);
+
+  if (!user) {
+    throw redirect("/login", { headers });
+  }
+
+  if (step === "role" && user.isOnboarded) {
+    throw redirect(resolveAuthenticatedRedirect(user), { headers });
+  }
+
+  if (step === "profile") {
+    if (!user.profile?.role) {
+      throw redirect("/onboarding/role", { headers });
+    }
+    if (user.isOnboarded) {
+      throw redirect(resolveAuthenticatedRedirect(user), { headers });
+    }
+  }
+
+  if (step === "companion" && !user.isOnboarded) {
+    throw redirect(resolveAuthenticatedRedirect(user), { headers });
+  }
+
+  return data({ user }, { headers });
+}
+
+export async function passwordAuthAction(
+  request: Request,
+  mode: "signup" | "login",
 ) {
   const formData = await request.formData();
-  const intent = String(formData.get("intent") || "send-otp");
-  const purpose = String(formData.get("purpose") || fallbackPurpose);
+  const raw = {
+    email: formData.get("email"),
+    password: formData.get("password"),
+  };
 
-  if (intent === "send-otp") {
-    const parsed = sendOtpSchema.safeParse({
-      email: formData.get("email"),
-      purpose,
-    });
+  const parsed =
+    mode === "signup"
+      ? signupAuthSchema.safeParse(raw)
+      : loginAuthSchema.safeParse(raw);
 
-    if (!parsed.success) {
-      return data(
-        {
-          intent: "send-otp" as const,
-          success: false,
-          message: parsed.error.issues[0]?.message || "Enter a valid email.",
-        },
-        { status: 400 },
-      );
-    }
-
-    const result = await sendOtp(request, parsed.data);
-    const headers = appendSetCookies(new Headers(), result.setCookieHeaders);
+  if (!parsed.success) {
     return data(
       {
-        intent: "send-otp" as const,
-        ...result.data,
-        email: parsed.data.email,
+        success: false,
+        message: parsed.error.issues[0]?.message || "Check your email and password.",
       },
-      { status: result.status, headers },
+      { status: 400 },
     );
   }
 
-  if (intent === "verify-otp") {
-    const parsed = verifyOtpSchema.safeParse({
-      email: formData.get("email"),
-      otp: formData.get("otp"),
-      purpose,
-    });
+  const result =
+    mode === "signup"
+      ? await signupWithPassword(request, parsed.data)
+      : await loginWithPassword(request, parsed.data);
 
-    if (!parsed.success) {
-      return data(
-        {
-          intent: "verify-otp" as const,
-          success: false,
-          message:
-            parsed.error.issues[0]?.message || "Enter the 6-digit code.",
-        },
-        { status: 400 },
-      );
-    }
+  const headers = appendSetCookies(new Headers(), result.setCookieHeaders);
 
-    const result = await verifyOtp(request, parsed.data);
-    const headers = appendSetCookies(new Headers(), result.setCookieHeaders);
-
-    if (result.status === 200 && result.data.success) {
-      const target =
-        result.data.nextStep === "/onboarding/role"
-          ? "/onboarding/role"
-          : "/dashboard";
-      return redirect(target, { headers });
-    }
-
-    return data(
-      {
-        intent: "verify-otp" as const,
-        ...result.data,
-      },
-      { status: result.status, headers },
-    );
+  if (result.status >= 200 && result.status < 300 && result.data.success) {
+    const target =
+      result.data.nextStep === "/onboarding/role"
+        ? "/onboarding/role"
+        : "/app";
+    return redirect(target, { headers });
   }
 
   return data(
-    { success: false, message: "Unsupported action." },
-    { status: 400 },
+    {
+      success: false,
+      message: result.data.message || "Authentication failed.",
+    },
+    { status: result.status, headers },
   );
 }

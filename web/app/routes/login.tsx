@@ -1,16 +1,16 @@
 import type { Route } from "./+types/login";
 import { buildSeoMeta } from "~/lib/seo";
 import { AuthShell } from "~/features/auth/AuthShell";
-import { AuthOtpFlow } from "~/features/auth/AuthOtpFlow";
+import { PasswordAuthForm } from "~/features/auth/PasswordAuthForm";
 import {
-  authOtpAction,
   guestOnlyLoader,
+  passwordAuthAction,
 } from "~/features/auth/authRoute.server";
 
 export function meta({ location }: Route.MetaArgs) {
   return buildSeoMeta({
     title: "Log in — Begin",
-    description: "Log in to Begin with a 6-digit code sent to your email.",
+    description: "Log in to Begin with your email and password or Google.",
     path: location.pathname,
   });
 }
@@ -20,7 +20,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  return authOtpAction(request, "LOGIN");
+  return passwordAuthAction(request, "login");
 }
 
 export default function LoginPage() {
@@ -30,12 +30,12 @@ export default function LoginPage() {
       topActionLabel="Sign up"
       topActionTo="/signup"
     >
-      <AuthOtpFlow
-        purpose="LOGIN"
+      <PasswordAuthForm
+        mode="login"
         heading="Welcome back"
-        subtext="Enter your email for a sign-in code."
-        submitLabel="Continue"
-        loadingLabel="Sending code..."
+        subtext="Sign in with your email and password."
+        submitLabel="Log in"
+        loadingLabel="Logging in..."
       />
     </AuthShell>
   );

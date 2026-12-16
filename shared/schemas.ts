@@ -67,31 +67,41 @@ export const pullUpAChairResponseSchema = z.object({
 
 export type PullUpAChairResponse = z.infer<typeof pullUpAChairResponseSchema>;
 
-export const otpPurposeSchema = z.enum(["SIGNUP", "LOGIN"]);
-export type OtpPurpose = z.infer<typeof otpPurposeSchema>;
-
-export const sendOtpSchema = z.object({
+export const signupAuthSchema = z.object({
   email: z
     .string()
     .trim()
     .min(1, "Enter your email address.")
     .email("Enter a valid email address."),
-  purpose: otpPurposeSchema,
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters."),
 });
-export type SendOtpInput = z.infer<typeof sendOtpSchema>;
+export type SignupAuthInput = z.infer<typeof signupAuthSchema>;
 
-export const verifyOtpSchema = z.object({
-  email: z.string().trim().email("Enter a valid email address."),
-  otp: z
+export const loginAuthSchema = z.object({
+  email: z
     .string()
     .trim()
-    .regex(/^\d{6}$/, "Enter the 6-digit code."),
-  purpose: otpPurposeSchema,
+    .min(1, "Enter your email address.")
+    .email("Enter a valid email address."),
+  password: z
+    .string()
+    .min(1, "Enter your password."),
 });
-export type VerifyOtpInput = z.infer<typeof verifyOtpSchema>;
+export type LoginAuthInput = z.infer<typeof loginAuthSchema>;
 
 export const onboardingRoleEnum = z.enum(["FOUNDER", "JOINER", "BOTH"]);
 export type OnboardingRole = z.infer<typeof onboardingRoleEnum>;
+
+export const PAST_WORK_LINK_TYPES = [
+  "GitHub",
+  "Behance",
+  "Portfolio",
+  "Figma",
+  "Live Demo",
+  "Other",
+] as const;
 
 export const pastWorkItemSchema = z.object({
   title: z
@@ -99,13 +109,13 @@ export const pastWorkItemSchema = z.object({
     .trim()
     .min(1, "Enter a project title.")
     .max(100, "Title must be 100 characters or fewer."),
-  link: z
+  url: z
     .string()
     .trim()
-    .max(300, "Link must be 300 characters or fewer.")
+    .min(1, "Enter a project URL.")
+    .max(300, "URL must be 300 characters or fewer.")
     .refine(
       (val) => {
-        if (!val) return true;
         try {
           const parsed = new URL(val);
           return parsed.protocol === "http:" || parsed.protocol === "https:";
@@ -113,10 +123,10 @@ export const pastWorkItemSchema = z.object({
           return false;
         }
       },
-      { message: "Link must start with http:// or https://." },
-    )
-    .optional()
-    .default(""),
+      { message: "URL must start with http:// or https://." },
+    ),
+  linkType: z.enum(PAST_WORK_LINK_TYPES).default("Portfolio"),
+  description: z.string().trim().max(280).optional().default(""),
 });
 
 export type PastWorkItem = z.infer<typeof pastWorkItemSchema>;
@@ -134,7 +144,7 @@ export const onboardingProfileSchema = z.object({
       message: "Select a college from the list.",
     }),
   city: z.string().trim().max(80).optional().default(""),
-  course: z.string().trim().max(100).optional().default(""),
+  branch: z.string().trim().max(100).optional().default(""),
   year: z.string().trim().max(40).optional().default(""),
   skills: z
     .array(z.string().trim().min(1).max(40))
@@ -151,7 +161,7 @@ export const onboardingProfileSchema = z.object({
     ])
     .optional(),
   currentGoal: z.string().trim().max(140).optional().default(""),
-  bio: z.string().trim().max(300).optional().default(""),
+  bio: z.string().trim().max(280).optional().default(""),
   pastWork: z.array(pastWorkItemSchema).max(10).optional().default([]),
   startupName: z.string().trim().max(100).optional().default(""),
   stage: z
@@ -166,7 +176,7 @@ export const authProfileSchema = z.object({
   fullName: z.string().default(""),
   college: z.string().default(""),
   city: z.string().default(""),
-  course: z.string().default(""),
+  branch: z.string().default(""),
   year: z.string().default(""),
   bio: z.string().default(""),
   avatarUrl: z.string().default("/images/default.svg"),
@@ -177,6 +187,13 @@ export const authProfileSchema = z.object({
   pastWork: z.array(pastWorkItemSchema).default([]),
   companion: z.enum(COMPANION_ID_LIST).nullable().default(null),
   companionPromptSeen: z.boolean().default(false),
+  privacy: z
+    .object({
+      hideYear: z.boolean().default(false),
+      hideBranch: z.boolean().default(false),
+      allowIntroRequests: z.boolean().default(true),
+    })
+    .optional(),
   founderDetails: z
     .object({
       startupName: z.string().default(""),
@@ -209,9 +226,9 @@ export interface AuthApiResponse {
   message: string;
 }
 
-export interface VerifyOtpResponse extends AuthApiResponse {
+export interface AuthSessionResponse extends AuthApiResponse {
   isOnboarded?: boolean;
-  nextStep?: "/" | "/onboarding/role";
+  nextStep?: string;
 }
 
 export interface AuthMeResponse {
@@ -219,3 +236,55 @@ export interface AuthMeResponse {
   user?: AuthUser;
   message?: string;
 }
+
+// ─── People ──────────────────────────────────────────────────────────────────
+
+export const PEOPLE_TABS = ["campus", "nearby", "city", "explore"] as const;
+export const peopleTabSchema = z.enum(PEOPLE_TABS);
+export type PeopleTab = z.infer<typeof peopleTabSchema>;
+
+/** Matches the backend cap; the search box enforces it with maxLength. */
+export const PEOPLE_SEARCH_MAX_LENGTH = 50;
+
+export const fitReasonSchema = z.object({
+  kind: z.enum(["shared", "complementary"]),
+  skills: z.array(z.string()),
+  text: z.string(),
+  short: z.string(),
+});
+export type FitReason = z.infer<typeof fitReasonSchema>;
+
+/** What the API returns about other people: public fields only. */
+export const publicPersonSchema = z.object({
+  id: z.string(),
+  fullName: z.string(),
+  college: z.string(),
+  city: z.string(),
+  branch: z.string(),
+  year: z.string(),
+  bio: z.string(),
+  hoursPerWeek: z.number().nullable(),
+  currentGoal: z.string(),
+  skills: z.array(z.string()),
+  pastWork: z.array(pastWorkItemSchema),
+  companion: z.enum(COMPANION_ID_LIST).nullable(),
+  isFollowing: z.boolean(),
+  isSaved: z.boolean(),
+  fit: z.array(fitReasonSchema),
+});
+export type PublicPerson = z.infer<typeof publicPersonSchema>;
+
+export const peopleListResponseSchema = z.object({
+  success: z.literal(true),
+  people: z.array(publicPersonSchema),
+  nextCursor: z.string().nullable(),
+});
+export type PeopleListResponse = z.infer<typeof peopleListResponseSchema>;
+
+// ─── Profile editing ─────────────────────────────────────────────────────────
+
+/** /app/profile edit form: the onboarding fields plus the role. */
+export const profileEditSchema = onboardingProfileSchema.extend({
+  role: onboardingRoleEnum,
+});
+export type ProfileEditInput = z.infer<typeof profileEditSchema>;

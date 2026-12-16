@@ -1,10 +1,10 @@
 import type { Route } from "./+types/signup";
 import { buildSeoMeta } from "~/lib/seo";
 import { AuthShell } from "~/features/auth/AuthShell";
-import { AuthOtpFlow } from "~/features/auth/AuthOtpFlow";
+import { PasswordAuthForm } from "~/features/auth/PasswordAuthForm";
 import {
-  authOtpAction,
   guestOnlyLoader,
+  passwordAuthAction,
 } from "~/features/auth/authRoute.server";
 
 export function meta({ location }: Route.MetaArgs) {
@@ -20,7 +20,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  return authOtpAction(request, "SIGNUP");
+  return passwordAuthAction(request, "signup");
 }
 
 export default function SignupPage() {
@@ -30,12 +30,12 @@ export default function SignupPage() {
       topActionLabel="Log in"
       topActionTo="/login"
     >
-      <AuthOtpFlow
-        purpose="SIGNUP"
+      <PasswordAuthForm
+        mode="signup"
         heading="Join your campus"
         subtext="Make a page. Find your people."
         submitLabel="Create account"
-        loadingLabel="Sending code..."
+        loadingLabel="Creating account..."
       />
     </AuthShell>
   );
