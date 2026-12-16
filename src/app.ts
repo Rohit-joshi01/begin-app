@@ -12,6 +12,7 @@ import startupRoutes from "./modules/startups/index.ts";
 import discoveryRoutes from "./modules/discovery/index.ts";
 import postRoutes from "./modules/posts/index.ts";
 import homeRoutes from "./modules/home/index.ts";
+import peopleRoutes from "./modules/people/index.ts";
 
 /**
  * Express application factory configuring middleware pipelines,
@@ -49,6 +50,7 @@ export function createApp(): Application {
   app.use("/api/startup", startupRoutes);
   app.use("/discovery", discoveryRoutes);
   app.use("/api/discovery", discoveryRoutes);
+  app.use("/api/people", peopleRoutes);
   app.use("/", homeRoutes);
 
   // Centralized error handling middleware

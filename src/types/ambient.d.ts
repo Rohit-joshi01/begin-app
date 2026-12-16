@@ -45,6 +45,7 @@ declare class Buffer extends Uint8Array {
   static from(array: any[]): Buffer;
   static isBuffer(obj: any): obj is Buffer;
   length: number;
+  toString(encoding?: string): string;
 }
 
 declare module "node:buffer" {

@@ -28,11 +28,14 @@ export function PersonProfile({
   person,
   fit = [],
   actions,
+  pinActions = false,
   headingLevel = "h2",
 }: {
   person: ProfileFields;
   fit?: FitReason[];
   actions?: ReactNode;
+  /** Keep the actions visible at the bottom when shown in a scrolling side panel (desktop). */
+  pinActions?: boolean;
   headingLevel?: "h1" | "h2";
 }) {
   const Heading = headingLevel;
@@ -122,7 +125,18 @@ export function PersonProfile({
         </section>
       ) : null}
 
-      {actions ? <div className="mt-8 flex flex-wrap gap-3">{actions}</div> : null}
+      {actions ? (
+        <div
+          className={[
+            "mt-8 flex flex-wrap gap-3",
+            pinActions
+              ? "lg:sticky lg:bottom-0 lg:z-10 lg:-mx-10 lg:-mb-10 lg:px-10 lg:py-5 lg:bg-paper lg:border-t lg:border-line/70"
+              : "",
+          ].join(" ")}
+        >
+          {actions}
+        </div>
+      ) : null}
     </article>
   );
 }

@@ -264,7 +264,10 @@ export default function PeopleLayout({ loaderData }: Route.ComponentProps) {
           aria-busy={detailLoading}
           className={[
             selectedId ? "block" : "hidden lg:block",
-            "lg:sticky lg:top-24 transition-opacity",
+            // Ends above the floating dock even before the page is scrolled
+            // (it starts ~14.5rem down); scrolls inside
+            // when the profile is taller, so its buttons are always reachable.
+            "lg:sticky lg:top-24 lg:max-h-[calc(100svh-14.5rem-6.5rem)] lg:overflow-y-auto lg:overscroll-contain lg:rounded-[20px] transition-opacity",
             detailLoading ? "opacity-60" : "",
           ].join(" ")}
         >
