@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Form, Link, Outlet, useLocation } from "react-router";
+import { Form, Link, useLocation, useNavigation } from "react-router";
+import { MotionConfig } from "motion/react";
 import type { Route } from "./+types/app";
 import markUrl from "~/assets/logo/mark.svg";
 import avatarFaceUrl from "~/assets/logo/avatar.svg";
 import { requireOnboardedAppLoader } from "~/features/auth/authRoute.server";
 import { COMPANION_ASSETS } from "~/features/onboarding/companionArt";
-import { DOCK_ITEMS, DockIcon } from "~/features/app-shell/dock";
+import { LiquidGlassDock } from "~/features/app-shell/LiquidGlassDock";
+import { SectionTransition } from "~/features/app-shell/SectionTransition";
+import { activeDockId } from "~/features/app-shell/sections";
 import { getInitials } from "~/features/app-shell/initials";
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -31,6 +34,13 @@ export default function AppShellLayout({ loaderData }: Route.ComponentProps) {
     : avatarFaceUrl;
   const returnToQuery = encodeURIComponent(location.pathname);
 
+  // Move the dock highlight as soon as an item is clicked, not when the next
+  // page's data has loaded, so the pill responds to the tap immediately.
+  const navigation = useNavigation();
+  const pendingPath = navigation.location?.pathname;
+  const dockPath = pendingPath?.startsWith("/app") ? pendingPath : location.pathname;
+  const activeId = activeDockId(dockPath);
+
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -50,6 +60,7 @@ export default function AppShellLayout({ loaderData }: Route.ComponentProps) {
   }, [menuOpen]);
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-[100svh] bg-white text-ink flex flex-col">
       {/* Top bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-line">
@@ -153,56 +164,16 @@ export default function AppShellLayout({ loaderData }: Route.ComponentProps) {
 
       {/* Main page content with bottom padding so dock never covers content */}
       <main className="flex-1 pb-28">
-        <Outlet context={{ user }} />
+        <SectionTransition context={{ user }} />
       </main>
 
-      {/* Floating bottom dock */}
-      <nav
-        aria-label="App navigation"
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-20px)]"
-      >
-        <div className="flex items-center gap-1 rounded-full bg-ink p-1.5 shadow-[0_10px_30px_rgba(20,20,20,0.22)] overflow-x-auto">
-          {DOCK_ITEMS.map((item) => {
-            const isActive =
-              item.to === "/app"
-                ? location.pathname === "/app"
-                : location.pathname.startsWith(item.to);
-
-            return (
-              <Link
-                key={item.id}
-                to={item.to}
-                aria-label={item.label}
-                aria-current={isActive ? "page" : undefined}
-                className={[
-                  "inline-flex items-center justify-center rounded-full transition-colors duration-[200ms] shrink-0",
-                  isActive
-                    ? "bg-white text-ink px-3.5 h-9 gap-2 text-[13px] font-medium"
-                    : "text-white/80 hover:text-white hover:bg-white/10 w-9 h-9",
-                ].join(" ")}
-              >
-                <DockIcon id={item.id} />
-                {isActive ? <span>{item.label}</span> : null}
-              </Link>
-            );
-          })}
-
-          <Link
-            to={`/onboarding/companion?returnTo=${returnToQuery}`}
-            aria-label={
-              companionId ? `Companion: ${companionId}` : "Pick a companion"
-            }
-            className="ml-0.5 w-9 h-9 rounded-full bg-white border border-white/20 overflow-hidden inline-flex items-end justify-center shrink-0 hover:opacity-95"
-          >
-            <img
-              src={companionSrc}
-              alt=""
-              aria-hidden="true"
-              className="h-8 w-auto object-contain translate-y-0.5"
-            />
-          </Link>
-        </div>
-      </nav>
+      <LiquidGlassDock
+        activeId={activeId}
+        companionTo={`/onboarding/companion?returnTo=${returnToQuery}`}
+        companionLabel={companionId ? `Companion: ${companionId}` : "Pick a companion"}
+        companionSrc={companionSrc}
+      />
     </div>
+    </MotionConfig>
   );
 }

@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, AnchorHTMLAttributes } from "react";
 
-type ButtonVariant = "primary" | "secondary" | "on-tomato" | "subtle";
+type ButtonVariant = "primary" | "secondary" | "on-tomato" | "subtle" | "tomato";
 type ButtonSize = "sm" | "md" | "lg";
 
 interface BaseProps {
@@ -28,6 +28,8 @@ const variantClasses: Record<ButtonVariant, string> = {
     "bg-ink text-white border border-ink hover:opacity-90 active:scale-[0.98]",
   subtle:
     "bg-paper text-ink border border-transparent hover:border-line active:scale-[0.98]",
+  tomato:
+    "bg-tomato text-ink border border-tomato hover:opacity-90 active:scale-[0.98]",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {

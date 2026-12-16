@@ -80,8 +80,8 @@ function RelationButton({
       <Button
         type="submit"
         size="md"
+        variant={shown ? "secondary" : "tomato"}
         aria-pressed={shown}
-        className={shown ? "bg-white text-ink border-ink hover:bg-white" : "bg-tomato text-ink border-tomato hover:opacity-90"}
       >
         {shown ? activeLabel : inactiveLabel}
       </Button>
@@ -101,11 +101,12 @@ export default function PersonDetail({ loaderData }: Route.ComponentProps) {
       <PersonProfile
         person={person}
         fit={person.fit}
+        pinActions
         actions={
           <>
             {/* Requests arrive in the next step. Until then this is disabled. */}
             <span className="relative group inline-flex" tabIndex={0} aria-describedby={`req-tip-${person.id}`}>
-              <Button size="md" disabled className="bg-tomato text-ink border-tomato">
+              <Button size="md" variant="tomato" disabled>
                 Send a request
               </Button>
               <span
