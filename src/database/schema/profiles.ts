@@ -9,7 +9,7 @@ import type {
   ISocialLinks,
   ProfileRole,
 } from "../../shared/types/database.types.ts";
-import { primaryId, timestamps, type JsonItem } from "./columns.ts";
+import { primaryId, timestamps } from "./columns.ts";
 import { users } from "./users.ts";
 
 /**
@@ -36,7 +36,7 @@ export const profiles = sqliteTable(
     skills: text("skills", { mode: "json" }).$type<string[]>().notNull().default([]),
     interests: text("interests", { mode: "json" }).$type<string[]>().notNull().default([]),
     lookingFor: text("looking_for", { mode: "json" }).$type<string[]>().notNull().default([]),
-    pastWork: text("past_work", { mode: "json" }).$type<JsonItem<IPastWork>[]>().notNull().default([]),
+    pastWork: text("past_work", { mode: "json" }).$type<IPastWork[]>().notNull().default([]),
     availabilityStatus: text("availability_status")
       .$type<AvailabilityStatus>()
       .notNull()

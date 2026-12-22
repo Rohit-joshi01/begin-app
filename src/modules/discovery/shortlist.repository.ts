@@ -1,53 +1,50 @@
-import Shortlist from "./models/shortlist.model.ts";
-import type { IShortlist } from "../../shared/types/database.types.ts";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { getDb } from "../../database/client.ts";
+import { runQuery } from "../../database/run-query.ts";
+import { shortlists } from "../../database/schema/index.ts";
+import type { IShortlist, ShortlistItemType } from "../../shared/types/database.types.ts";
 
 /**
- * Repository for Shortlist documents. All methods return plain objects, never raw
- * Mongoose documents.
+ * Repository for private bookmarks of members (USER) and startups (STARTUP).
  */
 
-export async function findOne(filter: Record<string, any>): Promise<IShortlist | null> {
-  const doc = await Shortlist.findOne(filter).lean<IShortlist>();
-  return doc || null;
+/**
+ * Save an item. Doing it twice still leaves one bookmark.
+ */
+export async function add(userId: string, itemType: ShortlistItemType, itemId: string, note = ""): Promise<void> {
+  await runQuery(getDb().insert(shortlists).values({ userId, itemType, itemId, note }).onConflictDoNothing());
 }
 
-export async function create(data: Partial<IShortlist>): Promise<IShortlist> {
-  const doc = await Shortlist.create(data);
-  return doc.toObject() as IShortlist;
+/**
+ * Remove a saved item. Returns false if it wasn't saved.
+ */
+export async function remove(userId: string, itemType: ShortlistItemType, itemId: string): Promise<boolean> {
+  const removed = await runQuery(
+    getDb()
+      .delete(shortlists)
+      .where(and(eq(shortlists.userId, userId), eq(shortlists.itemType, itemType), eq(shortlists.itemId, itemId)))
+      .returning({ _id: shortlists._id })
+  );
+  return removed.length > 0;
 }
 
-export async function deleteOne(filter: Record<string, any>): Promise<number> {
-  const result = await Shortlist.deleteOne(filter);
-  return result.deletedCount;
-}
-
-export async function findMany(
-  filter: Record<string, any>,
-  options: {
-    sort?: Record<string, 1 | -1 | "asc" | "desc">;
-    select?: string | Record<string, 0 | 1 | boolean>;
-  } = {}
-): Promise<IShortlist[]> {
-  let query = Shortlist.find(filter);
-  if (options.sort) {
-    query = query.sort(options.sort);
-  }
-  if (options.select) {
-    query = query.select(options.select);
-  }
-  return query.lean<IShortlist[]>();
-}
-
-export async function count(filter: Record<string, any>): Promise<number> {
-  return Shortlist.countDocuments(filter);
+/**
+ * Everything a person saved, newest first, or only the ones among the given items.
+ */
+export async function findByUser(userId: string, itemIds?: string[]): Promise<IShortlist[]> {
+  return runQuery(
+    getDb()
+      .select()
+      .from(shortlists)
+      .where(and(eq(shortlists.userId, userId), itemIds && inArray(shortlists.itemId, itemIds)))
+      .orderBy(desc(shortlists.createdAt), desc(shortlists._id))
+  );
 }
 
 const shortlistRepository = {
-  findOne,
-  create,
-  deleteOne,
-  findMany,
-  count,
+  add,
+  remove,
+  findByUser,
 };
 
 export default shortlistRepository;

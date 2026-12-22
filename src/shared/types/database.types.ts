@@ -1,9 +1,10 @@
-import type { Types } from "mongoose";
-
 /**
  * Shared domain database types and model interfaces.
  * These types provide full compile-time type safety across
  * models, repositories, services, and controllers.
+ *
+ * Dates inside lists such as pastWork or milestones are ISO strings, because
+ * those lists are stored as JSON.
  */
 
 // ----------------------------------------------------
@@ -13,7 +14,7 @@ import type { Types } from "mongoose";
 export type UserRole = "USER" | "ADMIN";
 
 export interface IAuth {
-  _id?: Types.ObjectId;
+  _id: string;
   email: string;
   passwordHash?: string | null;
   googleId?: string | null;
@@ -41,23 +42,20 @@ export type PastWorkLinkType =
   | "Other";
 
 export interface IPastWork {
-  _id?: Types.ObjectId;
+  _id: string;
   title: string;
   url: string;
   linkType: PastWorkLinkType;
   description?: string;
-  createdAt?: Date;
-  updatedAt?: Date;
+  createdAt?: string;
 }
 
 export interface ILinkedStartup {
-  _id?: Types.ObjectId;
-  name?: string;
-  stage?: string;
-  role?: string;
-  startupId?: Types.ObjectId | null;
-  createdAt?: Date;
-  updatedAt?: Date;
+  _id: string;
+  name: string;
+  stage: string;
+  role: string;
+  startupId: string;
 }
 
 export interface ISocialLinks {
@@ -103,8 +101,8 @@ export type AvailabilityStatus =
   | "Just exploring";
 
 export interface IProfile {
-  _id?: Types.ObjectId;
-  userId: Types.ObjectId;
+  _id: string;
+  userId: string;
   fullName: string;
   college: string;
   city: string;
@@ -143,8 +141,8 @@ export interface IProfile {
 // ----------------------------------------------------
 
 export interface ITeamMember {
-  _id?: Types.ObjectId;
-  userId: Types.ObjectId;
+  _id: string;
+  userId: string;
   role: string;
   joinedDate: Date;
 }
@@ -152,11 +150,11 @@ export interface ITeamMember {
 export type InvitationStatus = "PENDING" | "ACCEPTED" | "DECLINED";
 
 export interface IStartupInvitation {
-  _id?: Types.ObjectId;
+  _id: string;
   email: string;
   role: string;
   status: InvitationStatus;
-  invitedAt: Date;
+  invitedAt: string;
 }
 
 export type MilestoneType =
@@ -168,27 +166,26 @@ export type MilestoneType =
   | "Custom update";
 
 export interface IStartupMilestone {
-  _id?: Types.ObjectId;
+  _id: string;
   title: string;
   milestoneType: MilestoneType;
   description?: string;
-  completedDate: Date;
-  createdAt?: Date;
-  updatedAt?: Date;
+  completedDate: string;
+  createdAt?: string;
 }
 
 export type OpenRoleType = "co-founder" | "teammate" | "short-term collaboration";
 export type OpenRoleStatus = "OPEN" | "FILLED" | "CLOSED";
 
 export interface IOpenRole {
-  _id?: Types.ObjectId;
+  _id: string;
   title: string;
   skillsNeeded: string[];
   commitmentHours: number;
   roleType: OpenRoleType;
   equityOrCreditNote?: string;
   status: OpenRoleStatus;
-  createdAt: Date;
+  createdAt: string;
 }
 
 export type StartupStage = "Idea" | "Building MVP" | "Launched" | "Has users";
@@ -202,9 +199,9 @@ export interface IStartupLinks {
 }
 
 export interface IStartup {
-  _id?: Types.ObjectId;
+  _id: string;
   name: string;
-  ownerId: Types.ObjectId;
+  ownerId: string;
   pitch: string;
   problem?: string;
   solution?: string;
@@ -229,10 +226,10 @@ export interface IStartup {
 export type FollowTargetType = "USER" | "STARTUP";
 
 export interface IFollow {
-  _id?: Types.ObjectId;
-  followerId: Types.ObjectId;
+  _id: string;
+  followerId: string;
   targetType: FollowTargetType;
-  targetId: Types.ObjectId;
+  targetId: string;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -240,10 +237,10 @@ export interface IFollow {
 export type ShortlistItemType = "USER" | "STARTUP";
 
 export interface IShortlist {
-  _id?: Types.ObjectId;
-  userId: Types.ObjectId;
+  _id: string;
+  userId: string;
   itemType: ShortlistItemType;
-  itemId: Types.ObjectId;
+  itemId: string;
   note?: string;
   createdAt?: Date;
   updatedAt?: Date;
@@ -256,11 +253,11 @@ export interface IShortlist {
 export type PostType = "Update" | "Milestone" | "Looking For";
 
 export interface IPost {
-  _id?: Types.ObjectId;
+  _id: string;
   title: string;
   postType: PostType;
   body: string;
-  CoverImageUrl?: string;
+  CoverImageUrl?: string | null;
   profileImageUrl: string;
   StartupName: string;
   time: Date;

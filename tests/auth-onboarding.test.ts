@@ -1,10 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import mongoose from "mongoose";
 import app from "../src/app.ts";
-import Auth from "../src/modules/auth/models/auth.model.ts";
-import Profile from "../src/modules/profiles/models/profile.model.ts";
-import { connectDB, disconnectDB } from "../src/infrastructure/database/connection.ts";
+import { isId } from "../src/shared/utils/id.utils.ts";
+import { startTestDb, stopTestDb } from "./helpers/testDb.ts";
 
 describe("Auth, /me, Onboarding, and Companion API", () => {
   const testEmail = `ts-test-${Date.now()}@college.edu`;
@@ -13,17 +11,10 @@ describe("Auth, /me, Onboarding, and Companion API", () => {
   let authCookie = "";
 
   beforeAll(async () => {
-    await connectDB();
+    await startTestDb();
   });
 
-  afterAll(async () => {
-    const user = await Auth.findOne({ email: testEmail });
-    if (user) {
-      await Profile.deleteMany({ userId: user._id });
-      await Auth.deleteOne({ _id: user._id });
-    }
-    await disconnectDB();
-  });
+  afterAll(stopTestDb);
 
   it("GET /api/auth/me returns 401 and clears cookie when missing or invalid", async () => {
     const resMissing = await agent.get("/api/auth/me");
@@ -141,6 +132,6 @@ describe("Auth, /me, Onboarding, and Companion API", () => {
     expect(meAfter.body.user.profile.city).toBe("New Delhi");
     expect(meAfter.body.user.profile.companion).toBe("sana");
     expect(meAfter.body.user.profile.companionPromptSeen).toBe(true);
-    expect(mongoose.Types.ObjectId.isValid(meAfter.body.user.id)).toBe(true);
+    expect(isId(meAfter.body.user.id)).toBe(true);
   });
 });

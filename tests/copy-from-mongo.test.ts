@@ -4,7 +4,7 @@ import mongoose from "mongoose";
 import type { Database } from "../src/database/client.ts";
 import { copyRows, prepareRows, type MongoData } from "../src/database/copy-from-mongo.ts";
 import { posts, profiles, startupMembers, startups, users } from "../src/database/schema/index.ts";
-import authRepository from "../src/modules/auth/auth.turso.repository.ts";
+import authRepository from "../src/modules/auth/auth.repository.ts";
 import { startTestDb, stopTestDb } from "./helpers/testDb.ts";
 
 /**

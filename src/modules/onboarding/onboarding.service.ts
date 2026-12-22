@@ -1,4 +1,5 @@
-import profileRepository from "../profiles/profile.repository.ts";
+import profileRepository, { type ProfileChanges } from "../profiles/profile.repository.ts";
+import { generateId } from "../../shared/utils/id.utils.ts";
 import { NotFoundError } from "../../shared/errors/index.ts";
 import type { CompanionId, IProfile, ProfileRole } from "../../shared/types/database.types.ts";
 import type { ProfileSetupPayload } from "./onboarding.validation.ts";
@@ -14,8 +15,12 @@ export interface OnboardingStateResult {
   role: ProfileRole;
 }
 
-export const getOnboardingState = async (userId: string | any): Promise<OnboardingStateResult> => {
-  const profile = (await profileRepository.findByUserId(userId)) as IProfile | null;
+/** Accepts a list or comma-separated text. */
+const toList = (input: string[] | string): string[] =>
+  (Array.isArray(input) ? input : input.split(",")).map((s) => s.trim()).filter(Boolean);
+
+export const getOnboardingState = async (userId: string): Promise<OnboardingStateResult> => {
+  const profile = await profileRepository.findByUserId(userId);
   return {
     profile,
     isOnboarded: Boolean(profile?.isOnboarded),
@@ -23,8 +28,8 @@ export const getOnboardingState = async (userId: string | any): Promise<Onboardi
   };
 };
 
-export const saveRole = async (userId: string | any, role: ProfileRole): Promise<{ profile: IProfile; nextStep: string }> => {
-  const profile = (await profileRepository.upsertByUserId(userId, { role })) as IProfile;
+export const saveRole = async (userId: string, role: ProfileRole): Promise<{ profile: IProfile; nextStep: string }> => {
+  const profile = await profileRepository.upsertByUserId(userId, { role });
 
   return {
     profile,
@@ -33,67 +38,49 @@ export const saveRole = async (userId: string | any, role: ProfileRole): Promise
 };
 
 export const completeProfileSetup = async (
-  userId: string | any,
+  userId: string,
   data: ProfileSetupPayload
 ): Promise<{ profile: IProfile; nextStep: string }> => {
-  const profile = (await profileRepository.findDocumentByUserId(userId)) as any;
+  const profile = await profileRepository.findByUserId(userId);
   if (!profile) {
     throw new NotFoundError("Profile not found.");
   }
 
-  profile.fullName = data.fullName;
-  profile.college = data.college;
-  profile.isOnboarded = true;
+  const changes: ProfileChanges = {
+    fullName: data.fullName,
+    college: data.college,
+    isOnboarded: true,
+    city: data.city,
+    bio: data.bio,
+    year: data.year,
+    branch: data.branch,
+    hoursPerWeek: data.hoursPerWeek,
+    currentGoal: data.currentGoal,
+  };
 
-  if (data.city !== undefined) profile.city = data.city;
-  if (data.bio !== undefined) profile.bio = data.bio;
-  if (data.year !== undefined) profile.year = data.year;
-  if (data.branch !== undefined) profile.branch = data.branch;
-  if (data.hoursPerWeek !== undefined) profile.hoursPerWeek = data.hoursPerWeek;
-  if (data.currentGoal !== undefined) profile.currentGoal = data.currentGoal;
-  if (data.pastWork !== undefined) profile.pastWork = data.pastWork;
-
-  if (data.startupName !== undefined) {
-    if (!profile.founderDetails) profile.founderDetails = {};
-    profile.founderDetails.startupName = data.startupName;
+  if (data.pastWork !== undefined) {
+    const createdAt = new Date().toISOString();
+    changes.pastWork = data.pastWork.map((work) => ({ ...work, _id: generateId(), createdAt }));
   }
-  if (data.stage !== undefined && data.stage !== "") {
-    if (!profile.founderDetails) profile.founderDetails = {};
-    profile.founderDetails.stage = data.stage;
+
+  if (data.startupName !== undefined || data.stage) {
+    changes.founderDetails = {
+      startupName: data.startupName ?? profile.founderDetails.startupName,
+      stage: data.stage || profile.founderDetails.stage,
+    };
   }
 
   if (data.skills !== undefined) {
-    const parsedSkills = Array.isArray(data.skills)
-      ? data.skills
-      : String(data.skills)
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-
-    profile.skills = parsedSkills;
-    if (!profile.joinerDetails) profile.joinerDetails = {};
-    profile.joinerDetails.skills = parsedSkills;
+    const parsedSkills = toList(data.skills);
+    changes.skills = parsedSkills;
+    changes.joinerDetails = { ...profile.joinerDetails, skills: parsedSkills };
   }
 
-  if (data.interests !== undefined) {
-    profile.interests = Array.isArray(data.interests)
-      ? data.interests
-      : String(data.interests)
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-  }
+  if (data.interests !== undefined) changes.interests = toList(data.interests);
+  if (data.lookingFor !== undefined) changes.lookingFor = toList(data.lookingFor);
 
-  if (data.lookingFor !== undefined) {
-    profile.lookingFor = Array.isArray(data.lookingFor)
-      ? data.lookingFor
-      : String(data.lookingFor)
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-  }
-
-  const saved = (await profileRepository.save(profile)) as IProfile;
+  // Fields that are undefined were not sent, and stay as they are
+  const saved = (await profileRepository.updateByUserId(userId, changes)) as IProfile;
 
   return {
     profile: saved,
@@ -102,22 +89,17 @@ export const completeProfileSetup = async (
 };
 
 export const saveCompanion = async (
-  userId: string | any,
+  userId: string,
   companion: CompanionId | null
 ): Promise<{ companion: CompanionId | null; companionPromptSeen: boolean; nextStep: string }> => {
-  const profile = (await profileRepository.findDocumentByUserId(userId)) as any;
-  if (!profile) {
+  const saved = await profileRepository.updateByUserId(userId, { companion, companionPromptSeen: true });
+  if (!saved) {
     throw new NotFoundError("Profile not found.");
   }
 
-  profile.companion = companion ?? null;
-  profile.companionPromptSeen = true;
-
-  const saved = (await profileRepository.save(profile)) as IProfile;
-
   return {
-    companion: saved.companion ?? null,
-    companionPromptSeen: Boolean(saved.companionPromptSeen),
+    companion: saved.companion,
+    companionPromptSeen: saved.companionPromptSeen,
     nextStep: "/",
   };
 };

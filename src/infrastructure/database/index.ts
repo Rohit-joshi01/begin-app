@@ -1,1 +1,1 @@
-export { connectDB, disconnectDB } from "./mongodb/index.ts";
+export { connectDB, disconnectDB } from "../../database/client.ts";

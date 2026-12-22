@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { sql } from "drizzle-orm";
 import config from "../src/config/env.ts";
-import { connectDB, disconnectDB } from "../src/database/client.ts";
+import { connectDB, disconnectDB, requireTables } from "../src/database/client.ts";
 import { COLLECTIONS, copyRows, prepareRows, type MongoData } from "../src/database/copy-from-mongo.ts";
 
 /**
@@ -50,11 +50,13 @@ async function run(): Promise<void> {
   }
 
   const db = await connectDB();
-  const tables = await db.all(sql`SELECT name FROM sqlite_master WHERE name = 'users'`);
-  if (tables.length === 0) throw new Error("The Turso tables don't exist yet. Run `npm run db:migrate` first.");
+  await requireTables();
 
   await copyRows(db, rows);
   console.log("Copy finished, and all counts match.");
+
+  const [setting] = await db.all<{ foreign_keys: number }>(sql`PRAGMA foreign_keys`);
+  if (setting?.foreign_keys !== 1) console.log("Please check: this database does not enforce foreign keys.");
 }
 
 run()

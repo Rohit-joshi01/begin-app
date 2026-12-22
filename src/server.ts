@@ -1,5 +1,5 @@
 import config from "./config/env.ts";
-import { connectDB, disconnectDB } from "./infrastructure/database/connection.ts";
+import { connectDB, disconnectDB, requireTables } from "./database/client.ts";
 import app from "./app.ts";
 
 /**
@@ -13,6 +13,7 @@ let server: any = null;
 export async function startServer(): Promise<any> {
   try {
     await connectDB();
+    await requireTables();
 
     server = app.listen(config.port, () => {
       console.log(`Begin backend started in ${config.env} mode at http://localhost:${config.port}`);

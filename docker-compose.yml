@@ -1,5 +1,5 @@
 services:
-  # MongoDB Service (Used by index.js and mongoose)
+  # Old MongoDB database (only needed to copy its data to Turso with `npm run db:copy`)
   mongodb:
     image: mongo:7.0
     container_name: begin_mongodb

@@ -18,3 +18,6 @@ export const generateId = (): string => {
   counter = (counter + 1) % 0x1000000;
   return toHex(seconds, 8) + processPart + toHex(counter, 6);
 };
+
+export const isId = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{24}$/i.test(value);

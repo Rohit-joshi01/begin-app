@@ -11,19 +11,8 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend (lint + test)
+    name: Backend (lint + typecheck + test)
     runs-on: ubuntu-latest
-    services:
-      mongo:
-        image: mongo:7.0
-        ports: ["27017:27017"]
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      MONGO_URI_TEST: mongodb://localhost:27017/begin_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,7 +22,9 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run lint -- --max-warnings 0
+      - run: npm run typecheck
       - run: npm test
+      - run: npm run test:unit
 
   web:
     name: Web (lint + typecheck + test + build)

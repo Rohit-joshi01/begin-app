@@ -50,7 +50,7 @@ export const register = async (
   });
 
   const profile = await profileRepository.create({
-    userId: user._id as any,
+    userId: user._id,
     fullName: "",
     avatarUrl: "/images/default.svg",
   });
@@ -101,7 +101,7 @@ export const login = async (
     throw new UnauthorizedError("Incorrect password. Please try again.");
   }
 
-  const profile = await profileRepository.findByUserId(user._id as any) as any;
+  const profile = await profileRepository.findByUserId(user._id);
   const isOnboarded = Boolean(profile?.isOnboarded);
   const token = generateAuthToken(user);
 
@@ -122,7 +122,7 @@ export const authenticateWithGoogle = async (googleUser: any): Promise<AuthSessi
 
   const email = googleUser.email.toLowerCase().trim();
 
-  let user = await authRepository.findByGoogleIdOrEmail(googleUser.sub, email);
+  let user: IAuth | null = await authRepository.findByGoogleIdOrEmail(googleUser.sub, email);
 
   if (!user) {
     user = await authRepository.create({
@@ -150,26 +150,23 @@ export const authenticateWithGoogle = async (googleUser: any): Promise<AuthSessi
     }
 
     if (Object.keys(updates).length > 0) {
-      user = await authRepository.updateById(user._id, updates) as IAuth;
+      user = (await authRepository.updateById(user._id, updates)) as IAuth;
     }
   }
 
-  let profile = await profileRepository.findByUserId(user._id as any) as any;
+  let profile = await profileRepository.findByUserId(user._id);
   if (!profile) {
     profile = await profileRepository.create({
-      userId: user._id as any,
+      userId: user._id,
       fullName: googleUser.name || "",
       avatarUrl: googleUser.picture || "/images/default.svg",
     });
   } else if (!profile.fullName && googleUser.name) {
-    const doc = await profileRepository.findDocumentByUserId(user._id as any) as any;
-    if (doc) {
-      doc.fullName = googleUser.name;
-      if (!doc.avatarUrl || doc.avatarUrl === "/images/default.svg") {
-        doc.avatarUrl = googleUser.picture || "/images/default.svg";
-      }
-      profile = await profileRepository.save(doc);
-    }
+    const hasAvatar = profile.avatarUrl && profile.avatarUrl !== "/images/default.svg";
+    profile = await profileRepository.updateByUserId(user._id, {
+      fullName: googleUser.name,
+      avatarUrl: hasAvatar ? profile.avatarUrl : googleUser.picture || "/images/default.svg",
+    });
   }
 
   const token = generateAuthToken(user);
@@ -185,7 +182,7 @@ export const authenticateWithGoogle = async (googleUser: any): Promise<AuthSessi
 
 // ── Token ────────────────────────────────────────────────────────────────────
 
-export const generateAuthToken = (user: IAuth | { _id?: any; email: string; role?: string }): string => {
+export const generateAuthToken = (user: IAuth | { _id: string; email: string; role?: string }): string => {
   return jwt.sign(
     {
       userId: user._id,

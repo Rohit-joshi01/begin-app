@@ -1,36 +1,29 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import mongoose from "mongoose";
+import { and, eq, like, or } from "drizzle-orm";
 import app from "../src/app.ts";
-import Auth from "../src/modules/auth/models/auth.model.ts";
-import Profile from "../src/modules/profiles/models/profile.model.ts";
-import Follow from "../src/modules/discovery/models/follow.model.ts";
-import Shortlist from "../src/modules/discovery/models/shortlist.model.ts";
-import Block from "../src/modules/people/models/block.model.ts";
+import { getDb } from "../src/database/client.ts";
+import { blocks, follows, profiles, shortlists } from "../src/database/schema/index.ts";
+import authRepository from "../src/modules/auth/auth.repository.ts";
+import profileRepository, { type ProfileChanges } from "../src/modules/profiles/profile.repository.ts";
 import { generateAuthToken } from "../src/modules/auth/auth.service.ts";
-import { connectDB, disconnectDB } from "../src/infrastructure/database/connection.ts";
+import { generateId } from "../src/shared/utils/id.utils.ts";
+import { startTestDb, stopTestDb } from "./helpers/testDb.ts";
 
-/**
- * Everything here lives at a college and city unique to this run, so the
- * tests never see (or touch) real data, and all of it is removed afterwards.
- */
+/** The People page end to end, on a private test database. */
 const RUN = `${Date.now()}`;
 const COLLEGE = `People Test College ${RUN}`;
 const OTHER_COLLEGE = `People Other College ${RUN}`;
 const CITY = `Testville ${RUN}`;
 const agent = request(app as any);
 
-const createdUserIds: mongoose.Types.ObjectId[] = [];
-const createdProfileIds: mongoose.Types.ObjectId[] = [];
-
-async function makePerson(name: string, profile: Record<string, unknown>, account: Record<string, unknown> = {}) {
-  const auth = await Auth.create({
+async function makePerson(name: string, profile: ProfileChanges, account: { isActive?: boolean } = {}) {
+  const auth = await authRepository.create({
     email: `people-${RUN}-${name.toLowerCase().replace(/\W+/g, "")}@example.com`,
     isEmailVerified: true,
     ...account,
   });
-  createdUserIds.push(auth._id as mongoose.Types.ObjectId);
-  const doc = await Profile.create({
+  const doc = await profileRepository.create({
     userId: auth._id,
     fullName: name,
     college: COLLEGE,
@@ -39,9 +32,8 @@ async function makePerson(name: string, profile: Record<string, unknown>, accoun
     companionPromptSeen: true,
     ...profile,
   });
-  createdProfileIds.push(doc._id as mongoose.Types.ObjectId);
-  const cookie = `token=${generateAuthToken(auth.toObject() as any)}`;
-  return { auth, profile: doc, id: String(doc._id), cookie };
+  const cookie = `token=${generateAuthToken(auth)}`;
+  return { auth, profile: doc, id: doc._id, cookie };
 }
 
 let asha: Awaited<ReturnType<typeof makePerson>>;
@@ -53,12 +45,11 @@ let halfDone: Awaited<ReturnType<typeof makePerson>>;
 let inactive: Awaited<ReturnType<typeof makePerson>>;
 let blocker: Awaited<ReturnType<typeof makePerson>>;
 let blockedByAsha: Awaited<ReturnType<typeof makePerson>>;
-let orphanId = "";
 
 const ids = (people: { id: string }[]) => people.map((p) => p.id);
 
 beforeAll(async () => {
-  await connectDB();
+  await startTestDb();
 
   asha = await makePerson("Asha Rao", {
     role: "FOUNDER",
@@ -72,8 +63,8 @@ beforeAll(async () => {
     branch: "Design",
     privacy: { hideYear: true, hideBranch: false, allowIntroRequests: true },
     pastWork: [
-      { title: "Portfolio", url: "https://kabir.example.com", linkType: "Portfolio" },
-      { title: "Bad link", url: "javascript:alert(1)", linkType: "Other" },
+      { _id: generateId(), title: "Portfolio", url: "https://kabir.example.com", linkType: "Portfolio" },
+      { _id: generateId(), title: "Bad link", url: "javascript:alert(1)", linkType: "Other" },
     ],
   });
   dev = await makePerson("Dev Mehta", { role: "BOTH", skills: [], joinerDetails: { skills: ["Python"] } });
@@ -92,30 +83,13 @@ beforeAll(async () => {
   inactive = await makePerson("Gone Inactive", { skills: ["React"] }, { isActive: false });
   blocker = await makePerson("Blocks Asha", { skills: ["React"] });
   blockedByAsha = await makePerson("Blocked By Asha", { skills: ["React"] });
-  await Block.create({ blockerId: blocker.auth._id, blockedId: asha.auth._id });
-  await Block.create({ blockerId: asha.auth._id, blockedId: blockedByAsha.auth._id });
-  const orphan = await Profile.create({
-    userId: new mongoose.Types.ObjectId(),
-    fullName: "Orphan Profile",
-    college: COLLEGE,
-    city: CITY,
-    isOnboarded: true,
-    skills: ["React"],
-  });
-  orphanId = String(orphan._id);
-  createdProfileIds.push(orphan._id as mongoose.Types.ObjectId);
+  await getDb().insert(blocks).values([
+    { blockerId: blocker.auth._id, blockedId: asha.auth._id },
+    { blockerId: asha.auth._id, blockedId: blockedByAsha.auth._id },
+  ]);
 });
 
-afterAll(async () => {
-  await Promise.all([
-    Follow.deleteMany({ $or: [{ followerId: { $in: createdUserIds } }, { targetId: { $in: createdProfileIds } }] }),
-    Shortlist.deleteMany({ $or: [{ userId: { $in: createdUserIds } }, { itemId: { $in: createdProfileIds } }] }),
-    Block.deleteMany({ $or: [{ blockerId: { $in: createdUserIds } }, { blockedId: { $in: createdUserIds } }] }),
-    Profile.deleteMany({ _id: { $in: createdProfileIds } }),
-    Auth.deleteMany({ _id: { $in: createdUserIds } }),
-  ]);
-  await disconnectDB();
-});
+afterAll(stopTestDb);
 
 describe("access", () => {
   it("needs a login (JSON 401, not a redirect)", async () => {
@@ -137,11 +111,11 @@ describe("access", () => {
 });
 
 describe("tabs", () => {
-  it("My campus: same college only; never me, unfinished, inactive, blocked or orphaned", async () => {
+  it("My campus: same college only; never me, unfinished, inactive or blocked", async () => {
     const res = await agent.get("/api/people?tab=campus").set("Cookie", asha.cookie);
     expect(res.status).toBe(200);
     expect(ids(res.body.people).sort()).toEqual([kabir.id, dev.id].sort());
-    for (const hidden of [asha.id, halfDone.id, inactive.id, blocker.id, blockedByAsha.id, orphanId]) {
+    for (const hidden of [asha.id, halfDone.id, inactive.id, blocker.id, blockedByAsha.id]) {
       expect(ids(res.body.people)).not.toContain(hidden);
     }
   });
@@ -163,16 +137,7 @@ describe("tabs", () => {
 
   it("Explore: people outside my city", async () => {
     const res = await agent.get("/api/people?tab=explore").set("Cookie", asha.cookie);
-    const found = ids(res.body.people);
-    // Explore also holds real people from other cities, so page until Farhan shows up.
-    let cursor = res.body.nextCursor;
-    while (!found.includes(farhan.id) && cursor) {
-      const next = await agent.get(`/api/people?tab=explore&cursor=${cursor}`).set("Cookie", asha.cookie);
-      found.push(...ids(next.body.people));
-      cursor = next.body.nextCursor;
-    }
-    expect(found).toContain(farhan.id);
-    for (const local of [kabir.id, dev.id, sana.id]) expect(found).not.toContain(local);
+    expect(ids(res.body.people)).toEqual([farhan.id]);
   });
 
   it("rejects an unknown tab", async () => {
@@ -292,7 +257,7 @@ describe("pagination", () => {
     const firstOther = Math.min(...notFitting.map((id) => ordered.indexOf(id)));
     expect(lastFit).toBeLessThan(firstOther);
 
-    await Profile.deleteMany({ fullName: /^(Fit|Other) \d+$/, college: COLLEGE });
+    await getDb().delete(profiles).where(or(like(profiles.fullName, "Fit %"), like(profiles.fullName, "Other %")));
   });
 
   it("rejects a tampered cursor", async () => {
@@ -309,7 +274,7 @@ describe("person detail", () => {
   });
 
   it("404s for hidden people, myself, unknown and malformed ids", async () => {
-    for (const id of [halfDone.id, inactive.id, blocker.id, blockedByAsha.id, orphanId, asha.id, String(new mongoose.Types.ObjectId()), "nope"]) {
+    for (const id of [halfDone.id, inactive.id, blocker.id, blockedByAsha.id, asha.id, generateId(), "nope"]) {
       const res = await agent.get(`/api/people/${id}`).set("Cookie", asha.cookie);
       expect(res.status, id).toBe(404);
     }
@@ -322,7 +287,7 @@ describe("follow and save", () => {
       Array.from({ length: 5 }, () => agent.put(`/api/people/${sana.id}/follow`).set("Cookie", asha.cookie)),
     );
     for (const r of results) expect(r.body).toEqual({ success: true, following: true });
-    expect(await Follow.countDocuments({ followerId: asha.auth._id, targetType: "USER", targetId: sana.profile._id })).toBe(1);
+    expect(await getDb().$count(follows, and(eq(follows.followerId, asha.auth._id), eq(follows.targetId, sana.id)))).toBe(1);
 
     const mine = await agent.get(`/api/people/${sana.id}`).set("Cookie", asha.cookie);
     expect(mine.body.person.isFollowing).toBe(true);
@@ -338,7 +303,7 @@ describe("follow and save", () => {
     }
     const res = await agent.get(`/api/people/${sana.id}`).set("Cookie", asha.cookie);
     expect(res.body.person).toMatchObject({ isFollowing: false, isSaved: true });
-    expect(await Shortlist.countDocuments({ userId: asha.auth._id, itemType: "USER", itemId: sana.profile._id })).toBe(1);
+    expect(await getDb().$count(shortlists, and(eq(shortlists.userId, asha.auth._id), eq(shortlists.itemId, sana.id)))).toBe(1);
   });
 
   it("refuses myself and people I can't see", async () => {

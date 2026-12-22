@@ -1,6 +1,6 @@
 import { getTableColumns, type InferInsertModel } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
-import { effectiveCity, effectiveSkills, normalizeKey } from "../modules/people/people.service.ts";
+import { effectiveCity, effectiveSkills, normalizeKey } from "../shared/helpers/peopleKeys.helper.ts";
 import { generateId } from "../shared/utils/id.utils.ts";
 import { sanitizeEmail } from "../shared/utils/string.utils.ts";
 import type { Database } from "./client.ts";

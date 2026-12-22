@@ -1,9 +1,7 @@
-import Profile from "../profiles/models/profile.model.ts";
-import Startup from "../startups/models/startup.model.ts";
+import discoveryRepository, { type MemberFilters, type StartupFilters } from "./discovery.repository.ts";
 import followRepository from "./follow.repository.ts";
 import shortlistRepository from "./shortlist.repository.ts";
-import "../auth/models/auth.model.ts";
-import { escapeRegex } from "../../shared/utils/string.utils.ts";
+import profileRepository from "../profiles/profile.repository.ts";
 import { BadRequestError } from "../../shared/errors/index.ts";
 import type { FollowTargetType, ShortlistItemType } from "../../shared/types/database.types.ts";
 
@@ -16,55 +14,15 @@ import type { FollowTargetType, ShortlistItemType } from "../../shared/types/dat
 // Member Directory with Multi-Criteria Filters
 export async function searchMembers(
   query = "",
-  filters: Record<string, any> = {},
-  requesterUserId: string | any = null
+  filters: MemberFilters = {},
+  requesterUserId: string | null = null
 ): Promise<any[]> {
-  const mongoQuery: any = { isOnboarded: true };
-
-  // Keyword search across member names, skills, and bio
-  if (query && query.trim()) {
-    const regex = new RegExp(escapeRegex(query.trim()), "i");
-    mongoQuery.$or = [
-      { fullName: regex },
-      { skills: regex },
-      { bio: regex },
-      { lookingFor: regex },
-    ];
-  }
-
-  // Filter: Skill
-  if (filters.skill && filters.skill.trim()) {
-    mongoQuery.skills = { $regex: new RegExp(`^${escapeRegex(filters.skill.trim())}$`, "i") };
-  }
-
-  // Filter: Academic Year
-  if (filters.year && filters.year.trim()) {
-    mongoQuery.year = filters.year.trim();
-  }
-
-  // Filter: Branch / Major
-  if (filters.branch && filters.branch.trim()) {
-    mongoQuery.branch = { $regex: new RegExp(escapeRegex(filters.branch.trim()), "i") };
-  }
-
-  // Filter: Availability status
-  if (filters.availability && filters.availability.trim()) {
-    mongoQuery.availabilityStatus = filters.availability.trim();
-  }
-
-  // Filter: Looking-for tag
-  if (filters.lookingFor && filters.lookingFor.trim()) {
-    mongoQuery.lookingFor = { $regex: new RegExp(`^${escapeRegex(filters.lookingFor.trim())}$`, "i") };
-  }
-
-  const members = await Profile.find(mongoQuery)
-    .populate("userId", "email role")
-    .sort({ isBuilder: -1, profileCompletionPercentage: -1, createdAt: -1 });
+  const members = await discoveryRepository.searchMembers(query, filters);
 
   // Enforce privacy controls for non-owners
   return members.map((member: any) => {
-    const isOwner = requesterUserId && member.userId?._id?.toString() === requesterUserId.toString();
-    const obj = member.toObject();
+    const isOwner = member.userId._id === requesterUserId;
+    const obj = { ...member };
 
     if (!isOwner) {
       if (obj.privacy?.hideYear) delete obj.year;
@@ -72,7 +30,7 @@ export async function searchMembers(
     }
 
     obj.canSendIntro = Boolean(obj.privacy?.allowIntroRequests !== false);
-    obj.isOwner = Boolean(isOwner);
+    obj.isOwner = isOwner;
     return obj;
   });
 }
@@ -80,56 +38,17 @@ export async function searchMembers(
 // Startup Directory with Multi-Criteria Filters
 export async function searchStartups(
   query = "",
-  filters: Record<string, any> = {},
-  requesterUserId: string | any = null
+  filters: StartupFilters = {},
+  requesterUserId: string | null = null
 ): Promise<any[]> {
-  const mongoQuery: any = { isArchived: false };
-
-  // Keyword search across startup names, pitch, and industry tags
-  if (query && query.trim()) {
-    const regex = new RegExp(escapeRegex(query.trim()), "i");
-    mongoQuery.$or = [
-      { name: regex },
-      { pitch: regex },
-      { industryTags: regex },
-      { problem: regex },
-      { "openRoles.title": regex },
-      { "openRoles.skillsNeeded": regex },
-    ];
-  }
-
-  // Filter: Industry
-  if (filters.industry && filters.industry.trim()) {
-    mongoQuery.industryTags = { $regex: new RegExp(`^${escapeRegex(filters.industry.trim())}$`, "i") };
-  }
-
-  // Filter: Stage
-  if (filters.stage && filters.stage.trim()) {
-    mongoQuery.stage = filters.stage.trim();
-  }
-
-  // Filter: Has open roles
-  if (filters.hasOpenRoles === "true" || filters.hasOpenRoles === true) {
-    mongoQuery.openRoles = { $elemMatch: { status: "OPEN" } };
-  }
-
-  const startups = await Startup.find(mongoQuery)
-    .populate("ownerId", "email")
-    .sort({ createdAt: -1 });
+  const startups = await discoveryRepository.searchStartups(query, filters);
 
   // Enforce stealth visibility
   return startups.map((startup: any) => {
-    const isOwner = requesterUserId && startup.ownerId?._id?.toString() === requesterUserId.toString();
-    const isMember =
-      isOwner ||
-      Boolean(
-        requesterUserId &&
-          startup.teamMembers?.some((m: any) => m.userId?.toString() === requesterUserId.toString())
-      );
+    const isOwner = startup.ownerId._id === requesterUserId;
+    const isMember = isOwner || startup.teamMembers.some((m: any) => m.userId === requesterUserId);
 
-    const obj = startup.toObject();
-    obj.isOwner = Boolean(isOwner);
-    obj.isMember = Boolean(isMember);
+    const obj = { ...startup, isOwner, isMember };
 
     if (obj.visibility === "STEALTH" && !isMember) {
       delete obj.problem;
@@ -142,7 +61,7 @@ export async function searchStartups(
 }
 
 // Unified Keyword Search
-export async function globalSearch(keyword: string, requesterUserId: string | any = null): Promise<any> {
+export async function globalSearch(keyword: string, requesterUserId: string | null = null): Promise<any> {
   const trimmed = (keyword || "").trim();
   if (!trimmed) {
     return { members: [], startups: [] };
@@ -157,12 +76,12 @@ export async function globalSearch(keyword: string, requesterUserId: string | an
 }
 
 // Suggested Matches (Rule-based complementary skills and shared interests)
-export async function getSuggestedMatches(userId: string | any): Promise<any> {
+export async function getSuggestedMatches(userId: string): Promise<any> {
   if (!userId) {
     return { recommendedMembers: [], recommendedStartups: [] };
   }
 
-  const userProfile = await Profile.findOne({ userId });
+  const userProfile = await profileRepository.findByUserId(userId);
   if (!userProfile) {
     return { recommendedMembers: [], recommendedStartups: [] };
   }
@@ -192,10 +111,7 @@ export async function getSuggestedMatches(userId: string | any): Promise<any> {
   }
 
   // 1. Recommended Members: query all other onboarded members
-  const candidateMembers = await Profile.find({
-    userId: { $ne: userId },
-    isOnboarded: true,
-  }).populate("userId", "email role");
+  const candidateMembers = await discoveryRepository.findOtherMembers(userId);
 
   const scoredMembers = candidateMembers.map((candidate: any) => {
     let score = 0;
@@ -233,7 +149,7 @@ export async function getSuggestedMatches(userId: string | any): Promise<any> {
       score += 2;
     }
 
-    const obj = candidate.toObject();
+    const obj = { ...candidate };
     if (obj.privacy?.hideYear) delete obj.year;
     if (obj.privacy?.hideBranch) delete obj.branch;
 
@@ -246,11 +162,7 @@ export async function getSuggestedMatches(userId: string | any): Promise<any> {
   const recommendedMembers = scoredMembers.slice(0, 5);
 
   // 2. Recommended Startups: match startups with open roles fitting user's skills
-  const candidateStartups = await Startup.find({
-    ownerId: { $ne: userId },
-    "teamMembers.userId": { $ne: userId },
-    isArchived: false,
-  }).populate("ownerId", "email");
+  const candidateStartups = await discoveryRepository.findOtherStartups(userId);
 
   const scoredStartups = candidateStartups.map((startup: any) => {
     let score = 0;
@@ -278,7 +190,7 @@ export async function getSuggestedMatches(userId: string | any): Promise<any> {
 
     if (openRoles.length > 0) score += 2;
 
-    const obj = startup.toObject();
+    const obj = { ...startup };
     if (obj.visibility === "STEALTH") {
       delete obj.problem;
       delete obj.solution;
@@ -298,148 +210,110 @@ export async function getSuggestedMatches(userId: string | any): Promise<any> {
 
 // Follow a Member or Startup
 export async function toggleFollow(
-  followerUserId: string | any,
-  targetType: FollowTargetType | string,
-  targetId: string | any
+  followerUserId: string,
+  targetType: FollowTargetType,
+  targetId: string
 ): Promise<{ isFollowing: boolean }> {
   if (!followerUserId || !targetType || !targetId) {
     throw new BadRequestError("followerUserId, targetType, and targetId are required.");
   }
 
-  const existing = await followRepository.findOne({
-    followerId: followerUserId,
-    targetType,
-    targetId,
-  });
-
-  if (existing) {
-    await followRepository.deleteOne({ _id: existing._id });
+  if (await followRepository.remove(followerUserId, targetType, targetId)) {
     return { isFollowing: false };
   }
 
-  await followRepository.create({
-    followerId: followerUserId,
-    targetType: targetType as FollowTargetType,
-    targetId,
-  });
-
+  await followRepository.add(followerUserId, targetType, targetId);
   return { isFollowing: true };
 }
 
 export async function isFollowing(
-  followerUserId: string | any,
-  targetType: FollowTargetType | string,
-  targetId: string | any
+  followerUserId: string,
+  targetType: FollowTargetType,
+  targetId: string
 ): Promise<boolean> {
   if (!followerUserId) return false;
-  const total = await followRepository.count({
-    followerId: followerUserId,
-    targetType,
-    targetId,
-  });
-  return total > 0;
+  return followRepository.exists(followerUserId, targetType, targetId);
 }
 
-export async function getFollowingIds(followerUserId: string | any): Promise<{ memberIds: string[]; startupIds: string[] }> {
+export async function getFollowingIds(followerUserId: string): Promise<{ memberIds: string[]; startupIds: string[] }> {
   if (!followerUserId) return { memberIds: [], startupIds: [] };
-  const follows = await followRepository.findMany(
-    { followerId: followerUserId },
-    { select: "targetType targetId" }
-  );
-  const memberIds = follows.filter((f) => f.targetType === "USER").map((f) => f.targetId.toString());
-  const startupIds = follows.filter((f) => f.targetType === "STARTUP").map((f) => f.targetId.toString());
+  const follows = await followRepository.findByFollower(followerUserId);
+  const memberIds = follows.filter((f) => f.targetType === "USER").map((f) => f.targetId);
+  const startupIds = follows.filter((f) => f.targetType === "STARTUP").map((f) => f.targetId);
   return { memberIds, startupIds };
 }
 
 // Private Shortlist
 export async function toggleShortlist(
-  userId: string | any,
-  itemType: ShortlistItemType | string,
-  itemId: string | any,
+  userId: string,
+  itemType: ShortlistItemType,
+  itemId: string,
   note = ""
 ): Promise<{ isShortlisted: boolean }> {
   if (!userId || !itemType || !itemId) {
     throw new BadRequestError("userId, itemType, and itemId are required.");
   }
 
-  const existing = await shortlistRepository.findOne({
-    userId,
-    itemType,
-    itemId,
-  });
-
-  if (existing) {
-    await shortlistRepository.deleteOne({ _id: existing._id });
+  if (await shortlistRepository.remove(userId, itemType, itemId)) {
     return { isShortlisted: false };
   }
 
-  await shortlistRepository.create({
-    userId,
-    itemType: itemType as ShortlistItemType,
-    itemId,
-    note: (note || "").slice(0, 300),
-  });
-
+  await shortlistRepository.add(userId, itemType, itemId, (note || "").slice(0, 300));
   return { isShortlisted: true };
 }
 
-export async function getShortlistIds(userId: string | any): Promise<{ memberIds: string[]; startupIds: string[] }> {
+export async function getShortlistIds(userId: string): Promise<{ memberIds: string[]; startupIds: string[] }> {
   if (!userId) return { memberIds: [], startupIds: [] };
-  const shortlists = await shortlistRepository.findMany(
-    { userId },
-    { select: "itemType itemId" }
-  );
-  const memberIds = shortlists.filter((s) => s.itemType === "USER").map((s) => s.itemId.toString());
-  const startupIds = shortlists.filter((s) => s.itemType === "STARTUP").map((s) => s.itemId.toString());
+  const shortlists = await shortlistRepository.findByUser(userId);
+  const memberIds = shortlists.filter((s) => s.itemType === "USER").map((s) => s.itemId);
+  const startupIds = shortlists.filter((s) => s.itemType === "STARTUP").map((s) => s.itemId);
   return { memberIds, startupIds };
 }
 
-export async function getShortlist(userId: string | any): Promise<any> {
+export async function getShortlist(userId: string): Promise<any> {
   if (!userId) return { members: [], startups: [] };
 
-  const entries = await shortlistRepository.findMany({ userId }, { sort: { createdAt: -1 } });
+  const entries = await shortlistRepository.findByUser(userId);
   const userEntryMap = new Map();
   const startupEntryMap = new Map();
 
-  entries.forEach((e: any) => {
-    if (e.itemType === "USER") userEntryMap.set(e.itemId.toString(), e);
-    if (e.itemType === "STARTUP") startupEntryMap.set(e.itemId.toString(), e);
+  entries.forEach((e) => {
+    if (e.itemType === "USER") userEntryMap.set(e.itemId, e);
+    if (e.itemType === "STARTUP") startupEntryMap.set(e.itemId, e);
   });
 
   const memberIds = Array.from(userEntryMap.keys());
   const startupIds = Array.from(startupEntryMap.keys());
 
   const [rawMembers, rawStartups] = await Promise.all([
-    Profile.find({ _id: { $in: memberIds } }).populate("userId", "email role"),
-    Startup.find({ _id: { $in: startupIds }, isArchived: false }).populate("ownerId", "email"),
+    discoveryRepository.findMembersByIds(memberIds),
+    discoveryRepository.findStartupsByIds(startupIds),
   ]);
 
   const members = rawMembers.map((member: any) => {
-    const isOwner = member.userId?._id?.toString() === userId.toString();
-    const obj = member.toObject();
+    const isOwner = member.userId._id === userId;
+    const obj = { ...member };
     if (!isOwner) {
       if (obj.privacy?.hideYear) delete obj.year;
       if (obj.privacy?.hideBranch) delete obj.branch;
     }
-    const entry = userEntryMap.get(member._id.toString());
+    const entry = userEntryMap.get(member._id);
     obj.shortlistNote = entry?.note || "";
     obj.shortlistedAt = entry?.createdAt;
     return obj;
   });
 
   const startups = rawStartups.map((startup: any) => {
-    const isOwner = startup.ownerId?._id?.toString() === userId.toString();
     const isMember =
-      isOwner ||
-      Boolean(startup.teamMembers?.some((m: any) => m.userId?.toString() === userId.toString()));
+      startup.ownerId._id === userId || startup.teamMembers.some((m: any) => m.userId === userId);
 
-    const obj = startup.toObject();
+    const obj = { ...startup };
     if (obj.visibility === "STEALTH" && !isMember) {
       delete obj.problem;
       delete obj.solution;
       delete obj.links;
     }
-    const entry = startupEntryMap.get(startup._id.toString());
+    const entry = startupEntryMap.get(startup._id);
     obj.shortlistNote = entry?.note || "";
     obj.shortlistedAt = entry?.createdAt;
     return obj;

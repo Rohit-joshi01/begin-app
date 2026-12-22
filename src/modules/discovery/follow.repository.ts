@@ -1,47 +1,55 @@
-import Follow from "./models/follow.model.ts";
-import type { IFollow } from "../../shared/types/database.types.ts";
+import { and, eq, inArray } from "drizzle-orm";
+import { getDb } from "../../database/client.ts";
+import { runQuery } from "../../database/run-query.ts";
+import { follows } from "../../database/schema/index.ts";
+import type { FollowTargetType, IFollow } from "../../shared/types/database.types.ts";
 
 /**
- * Repository for Follow documents. All methods return plain objects, never raw
- * Mongoose documents.
+ * Repository for follows of members (USER) and startups (STARTUP).
  */
 
-export async function findOne(filter: Record<string, any>): Promise<IFollow | null> {
-  const doc = await Follow.findOne(filter).lean<IFollow>();
-  return doc || null;
+const isFollow = (followerId: string, targetType: FollowTargetType, targetId: string) =>
+  and(eq(follows.followerId, followerId), eq(follows.targetType, targetType), eq(follows.targetId, targetId));
+
+/**
+ * Follow someone. Doing it twice still leaves one follow.
+ */
+export async function add(followerId: string, targetType: FollowTargetType, targetId: string): Promise<void> {
+  await runQuery(getDb().insert(follows).values({ followerId, targetType, targetId }).onConflictDoNothing());
 }
 
-export async function create(data: Partial<IFollow>): Promise<IFollow> {
-  const doc = await Follow.create(data);
-  return doc.toObject() as IFollow;
+/**
+ * Unfollow someone. Returns false if they weren't followed.
+ */
+export async function remove(followerId: string, targetType: FollowTargetType, targetId: string): Promise<boolean> {
+  const removed = await runQuery(
+    getDb().delete(follows).where(isFollow(followerId, targetType, targetId)).returning({ _id: follows._id })
+  );
+  return removed.length > 0;
 }
 
-export async function deleteOne(filter: Record<string, any>): Promise<number> {
-  const result = await Follow.deleteOne(filter);
-  return result.deletedCount;
+export async function exists(followerId: string, targetType: FollowTargetType, targetId: string): Promise<boolean> {
+  const total = await runQuery(getDb().$count(follows, isFollow(followerId, targetType, targetId)));
+  return total > 0;
 }
 
-export async function findMany(
-  filter: Record<string, any>,
-  options: { select?: string | Record<string, 0 | 1 | boolean> } = {}
-): Promise<IFollow[]> {
-  let query = Follow.find(filter);
-  if (options.select) {
-    query = query.select(options.select);
-  }
-  return query.lean<IFollow[]>();
-}
-
-export async function count(filter: Record<string, any>): Promise<number> {
-  return Follow.countDocuments(filter);
+/**
+ * Everything a person follows, or only the ones among the given targets.
+ */
+export async function findByFollower(followerId: string, targetIds?: string[]): Promise<IFollow[]> {
+  return runQuery(
+    getDb()
+      .select()
+      .from(follows)
+      .where(and(eq(follows.followerId, followerId), targetIds && inArray(follows.targetId, targetIds)))
+  );
 }
 
 const followRepository = {
-  findOne,
-  create,
-  deleteOne,
-  findMany,
-  count,
+  add,
+  remove,
+  exists,
+  findByFollower,
 };
 
 export default followRepository;

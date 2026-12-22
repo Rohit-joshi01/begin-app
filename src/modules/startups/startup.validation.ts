@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { objectIdSchema } from "../../shared/validation/common.schemas.ts";
-import type { StartupStage, StartupVisibility, OpenRoleType } from "../../shared/types/database.types.ts";
+import { MILESTONE_TYPES } from "../../shared/constants/index.ts";
 
 /**
  * Zod validation schemas and types for startups, team members, open roles, and milestones.
@@ -39,7 +39,16 @@ export const startupPayloadSchema = z.object({
   links: z.record(z.string(), z.string()).optional(),
 });
 
-export const updateStartupPayloadSchema = startupPayloadSchema.partial();
+// Without the defaults above, so a field that isn't sent stays as it is.
+// Otherwise renaming a stealth startup would make it public.
+export const updateStartupPayloadSchema = startupPayloadSchema
+  .extend({
+    stage: startupPayloadSchema.shape.stage.unwrap(),
+    visibility: startupPayloadSchema.shape.visibility.unwrap(),
+    problem: startupPayloadSchema.shape.problem.unwrap(),
+    solution: startupPayloadSchema.shape.solution.unwrap(),
+  })
+  .partial();
 
 export const inviteMemberSchema = z.object({
   email: z
@@ -72,7 +81,7 @@ export const milestonePayloadSchema = z.object({
     .trim()
     .min(1, "Milestone title is required.")
     .max(100, "Milestone title cannot exceed 100 characters."),
-  milestoneType: z.string().trim().max(50).default("Custom update"),
+  milestoneType: z.enum(MILESTONE_TYPES).default("Custom update"),
   description: z.string().trim().max(500).optional().default(""),
 });
 

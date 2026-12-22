@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { collegeSchema, startupStageSchema } from "../../shared/validation/common.schemas.ts";
-import { COMPANION_IDS } from "../profiles/models/profile.model.ts";
+import { COMPANION_IDS } from "../../shared/constants/index.ts";
 import { pastWorkSchema } from "../profiles/profile.validation.ts";
 import type { ProfileRole } from "../../shared/types/database.types.ts";
 

@@ -1,128 +1,177 @@
-import Profile from "./models/profile.model.ts";
-import type { IProfile } from "../../shared/types/database.types.ts";
+import { asc, eq, type SQL } from "drizzle-orm";
+import { getDb } from "../../database/client.ts";
+import { runQuery } from "../../database/run-query.ts";
+import { profiles, startupMembers, type NewProfile } from "../../database/schema/index.ts";
+import { withItem, withoutItem } from "../../database/sql-helpers.ts";
+import { calculateProfileCompletion } from "../../shared/helpers/profileCompletion.helper.ts";
+import { effectiveCity, effectiveSkills, normalizeKey } from "../../shared/helpers/peopleKeys.helper.ts";
+import type { IPastWork, IProfile } from "../../shared/types/database.types.ts";
 
 /**
- * Profile repository providing data-access methods for the Profile model.
- * All methods return plain JS objects (never raw Mongoose documents),
- * except save() which accepts a Mongoose document and returns a plain object
- * so that the pre-save hook that computes profileCompletionPercentage and
- * isBuilder is preserved.
+ * Profile repository providing data-access methods for builder profiles.
+ *
+ * Some columns are worked out from the others: the completion percentage, the
+ * builder badge and the People search keys. Every write here ends with
+ * refresh(), which keeps them up to date.
  */
+
+export type ProfileChanges = Partial<Omit<NewProfile, "_id" | "userId">>;
+
+// The account and startups that belong to a profile, loaded in the same query
+const RELATED = {
+  account: { columns: { _id: true, email: true, role: true } },
+  memberships: {
+    columns: { _id: true, startupId: true, role: true },
+    with: { startup: { columns: { name: true, stage: true } } },
+    orderBy: () => [asc(startupMembers.joinedDate), asc(startupMembers._id)],
+  },
+} as const;
+
+const queryRows = (where?: SQL, orderBy: SQL[] = [asc(profiles._id)]) =>
+  runQuery(getDb().query.profiles.findMany({ where, orderBy, with: RELATED }));
+
+type ProfileRow = Awaited<ReturnType<typeof queryRows>>[number];
+
+/**
+ * Turns a row into the profile the app uses. With populateAuth, userId becomes
+ * the account ({ _id, email, role }) instead of only its id.
+ */
+function toProfile(row: ProfileRow, populateAuth = false): IProfile {
+  const { account, memberships, cityKey: _cityKey, skillKeys: _skillKeys, ...profile } = row;
+  return {
+    ...profile,
+    userId: populateAuth ? (account as any) : profile.userId,
+    linkedStartups: memberships.map(({ startup, ...membership }) => ({ ...membership, ...startup })),
+  };
+}
 
 /**
  * Find a profile by userId.
  */
-export async function findByUserId(userId: string | any, populateAuth = false): Promise<IProfile | null> {
-  let query = Profile.findOne({ userId });
-  if (populateAuth) {
-    query = query.populate("userId", "email role");
-  }
-  const doc = await query.lean<IProfile>();
-  return doc || null;
+export async function findByUserId(userId: string, populateAuth = false): Promise<IProfile | null> {
+  const [row] = await queryRows(eq(profiles.userId, userId));
+  return row ? toProfile(row, populateAuth) : null;
 }
 
 /**
  * Find a profile by its _id.
  */
-export async function findById(profileId: string | any, populateAuth = false): Promise<IProfile | null> {
-  let query = Profile.findById(profileId);
-  if (populateAuth) {
-    query = query.populate("userId", "email role");
+export async function findById(profileId: string, populateAuth = false): Promise<IProfile | null> {
+  const [row] = await queryRows(eq(profiles._id, profileId));
+  return row ? toProfile(row, populateAuth) : null;
+}
+
+/**
+ * Find every profile matching a condition, each with its account.
+ */
+export async function findMany(where?: SQL, orderBy?: SQL[]): Promise<IProfile[]> {
+  const rows = await queryRows(where, orderBy);
+  return rows.map((row) => toProfile(row, true));
+}
+
+/**
+ * Recalculate the columns that depend on others, save them if they changed,
+ * and return the profile.
+ */
+export async function refresh(userId: string, populateAuth = false): Promise<IProfile | null> {
+  const [row] = await queryRows(eq(profiles.userId, userId));
+  if (!row) return null;
+
+  const { completionPercentage, isBuilder } = calculateProfileCompletion(toProfile(row));
+  const current = {
+    profileCompletionPercentage: completionPercentage,
+    isBuilder,
+    builderBadgeAwardedAt: isBuilder && !row.isBuilder ? new Date() : row.builderBadgeAwardedAt,
+    cityKey: normalizeKey(effectiveCity(row)),
+    skillKeys: effectiveSkills(row).map(normalizeKey),
+  };
+
+  const isUpToDate = Object.entries(current).every(
+    ([field, value]) => JSON.stringify(value) === JSON.stringify(row[field as keyof typeof current])
+  );
+  if (!isUpToDate) {
+    // Not an edit by the user, so updatedAt stays the same
+    await runQuery(
+      getDb()
+        .update(profiles)
+        .set({ ...current, updatedAt: row.updatedAt })
+        .where(eq(profiles.userId, userId))
+    );
   }
-  const doc = await query.lean<IProfile>();
-  return doc || null;
+
+  return toProfile({ ...row, ...current }, populateAuth);
 }
 
 /**
- * Create a new profile document.
+ * Create a new profile.
  */
-export async function create(data: Partial<IProfile>): Promise<IProfile> {
-  const doc = await Profile.create(data);
-  return doc.toObject() as IProfile;
+export async function create(data: NewProfile): Promise<IProfile> {
+  await runQuery(getDb().insert(profiles).values(data), "This account already has a profile.");
+  return (await refresh(data.userId)) as IProfile;
 }
 
 /**
- * Find a profile by userId and update it, upserting if not found.
+ * Update some fields of a profile, or return null if there is no profile.
  */
-export async function upsertByUserId(userId: string | any, data: Partial<IProfile>): Promise<IProfile> {
-  const doc = await Profile.findOneAndUpdate(
-    { userId },
-    { ...data, userId },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
-  ).lean<IProfile>();
-  return doc as IProfile;
+export async function updateByUserId(userId: string, changes: ProfileChanges): Promise<IProfile | null> {
+  await runQuery(
+    getDb()
+      .update(profiles)
+      .set({ ...changes, updatedAt: new Date() })
+      .where(eq(profiles.userId, userId))
+  );
+  return refresh(userId);
 }
 
 /**
- * Save a Mongoose document and return a plain object.
+ * Update some fields of a profile, creating it first if it doesn't exist.
  */
-export async function save(profileDoc: any): Promise<IProfile> {
-  const saved = await profileDoc.save();
-  return (saved.toObject ? saved.toObject() : saved) as IProfile;
+export async function upsertByUserId(userId: string, changes: ProfileChanges): Promise<IProfile> {
+  await runQuery(
+    getDb()
+      .insert(profiles)
+      .values({ ...changes, userId })
+      .onConflictDoUpdate({ target: profiles.userId, set: { ...changes, updatedAt: new Date() } })
+  );
+  return (await refresh(userId)) as IProfile;
 }
 
 /**
- * Update a profile by userId using findOneAndUpdate.
+ * Add one project to the portfolio.
  */
-export async function updateByUserId(userId: string | any, updateData: any): Promise<IProfile | null> {
-  const doc = await Profile.findOneAndUpdate({ userId }, updateData, {
-    returnDocument: "after",
-  }).lean<IProfile>();
-  return doc || null;
+export async function addPastWork(userId: string, work: IPastWork): Promise<IProfile | null> {
+  await runQuery(
+    getDb()
+      .update(profiles)
+      .set({ pastWork: withItem(profiles.pastWork, work) })
+      .where(eq(profiles.userId, userId))
+  );
+  return refresh(userId);
 }
 
 /**
- * Find multiple profiles matching a filter.
+ * Remove one project from the portfolio.
  */
-export async function findMany(filter: Record<string, any> = {}, options: any = {}): Promise<IProfile[]> {
-  let query = Profile.find(filter);
-  if (options.sort) {
-    query = query.sort(options.sort);
-  }
-  if (options.limit) {
-    query = query.limit(options.limit);
-  }
-  if (options.populate) {
-    for (const pop of options.populate) {
-      query = query.populate(pop);
-    }
-  }
-  return query.lean<IProfile[]>();
-}
-
-/**
- * Find a single profile matching a filter.
- */
-export async function findOne(filter: Record<string, any>): Promise<IProfile | null> {
-  const doc = await Profile.findOne(filter).lean<IProfile>();
-  return doc || null;
-}
-
-/**
- * Retrieve a live Mongoose document for mutation-then-save patterns.
- */
-export async function findDocumentByUserId(userId: string | any): Promise<any> {
-  return Profile.findOne({ userId });
-}
-
-/**
- * Retrieve a live Mongoose document by custom filter for mutation-then-save patterns.
- */
-export async function findDocument(filter: Record<string, any>): Promise<any> {
-  return Profile.findOne(filter);
+export async function removePastWork(userId: string, workId: string): Promise<IProfile | null> {
+  await runQuery(
+    getDb()
+      .update(profiles)
+      .set({ pastWork: withoutItem(profiles.pastWork, workId) })
+      .where(eq(profiles.userId, userId))
+  );
+  return refresh(userId);
 }
 
 const profileRepository = {
   findByUserId,
   findById,
-  findOne,
-  create,
-  upsertByUserId,
-  save,
-  updateByUserId,
   findMany,
-  findDocumentByUserId,
-  findDocument,
+  refresh,
+  create,
+  updateByUserId,
+  upsertByUserId,
+  addPastWork,
+  removePastWork,
 };
 
 export default profileRepository;

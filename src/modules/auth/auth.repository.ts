@@ -1,102 +1,88 @@
-import Auth from "./models/auth.model.ts";
-import type { IAuth } from "../../shared/types/database.types.ts";
+import { eq, getTableColumns } from "drizzle-orm";
+import { getDb } from "../../database/client.ts";
+import { runQuery } from "../../database/run-query.ts";
+import { users, type NewUser, type User } from "../../database/schema/index.ts";
+import { sanitizeEmail } from "../../shared/utils/string.utils.ts";
 
 /**
- * Repository for Auth records.
- *
- * All public methods return plain JS objects (never raw Mongoose documents)
- * so callers remain decoupled from the ORM layer.
+ * Auth repository providing data-access methods for accounts.
  */
 
+const EMAIL_TAKEN = "An account with this email already exists. Please log in.";
+
+// The password hash stays out of every result except findByEmailWithPassword
+const { passwordHash: _passwordHash, ...accountColumns } = getTableColumns(users);
+
+export type Account = Omit<User, "passwordHash">;
+
 /**
- * Find an Auth record by its database identifier.
+ * Find an account by its id.
  */
-export async function findById(id: string | any): Promise<IAuth | null> {
-  const doc = await Auth.findById(id).lean<IAuth>();
-  return doc || null;
+export async function findById(id: string): Promise<Account | null> {
+  const [account] = await runQuery(
+    getDb().select(accountColumns).from(users).where(eq(users._id, id))
+  );
+  return account || null;
 }
 
 /**
- * Find an Auth record by email address.
+ * Find an account by email address.
  */
-export async function findByEmail(email: string): Promise<IAuth | null> {
-  const doc = await Auth.findOne({ email }).lean<IAuth>();
-  return doc || null;
+export async function findByEmail(email: string): Promise<Account | null> {
+  const [account] = await runQuery(
+    getDb().select(accountColumns).from(users).where(eq(users.email, sanitizeEmail(email)))
+  );
+  return account || null;
 }
 
 /**
- * Find an Auth record by Google OAuth subject ID or by email.
- * Used during Google OAuth sign-in to detect existing accounts.
+ * Find an account by email, including its password hash. Only for logging in.
  */
-export async function findByEmailWithPassword(email: string): Promise<(IAuth & { passwordHash?: string | null }) | null> {
-  const doc = await Auth.findOne({ email }).select("+passwordHash").lean<IAuth & { passwordHash?: string | null }>();
-  return doc || null;
-}
-export async function findByGoogleIdOrEmail(googleId: string, email: string): Promise<IAuth | null> {
-  const doc = await Auth.findOne({
-    $or: [{ googleId }, { email }],
-  }).lean<IAuth>();
-  return doc || null;
+export async function findByEmailWithPassword(email: string): Promise<User | null> {
+  const [user] = await runQuery(
+    getDb().select().from(users).where(eq(users.email, sanitizeEmail(email)))
+  );
+  return user || null;
 }
 
 /**
- * Insert a new Auth record.
+ * Find the account for a Google sign-in. The Google id is checked first, so a
+ * changed email address can't lead to someone else's account.
  */
-export async function create(data: Partial<IAuth>): Promise<IAuth> {
-  const doc = await Auth.create(data);
-  return doc.toObject() as IAuth;
+export async function findByGoogleIdOrEmail(googleId: string, email: string): Promise<Account | null> {
+  const [account] = await runQuery(
+    getDb().select(accountColumns).from(users).where(eq(users.googleId, googleId))
+  );
+  return account || findByEmail(email);
 }
 
 /**
- * Apply a partial update to the Auth record with the given ID.
+ * Insert a new account.
  */
-export async function updateById(id: string | any, data: Partial<IAuth>): Promise<IAuth | null> {
-  const doc = await Auth.findByIdAndUpdate(id, data, { returnDocument: "after" }).lean<IAuth>();
-  return doc || null;
+export async function create(data: NewUser): Promise<Account> {
+  const [account] = await runQuery(
+    getDb()
+      .insert(users)
+      .values({ ...data, email: sanitizeEmail(data.email) })
+      .returning(accountColumns),
+    EMAIL_TAKEN
+  );
+  return account;
 }
 
 /**
- * Persist changes made directly on a Mongoose Auth document instance.
- * Also supports plain objects with _id by delegating to updateById.
+ * Update some fields of an account and return the result.
  */
-export async function save(doc: any): Promise<IAuth> {
-  if (doc && typeof doc.save === "function") {
-    const saved = await doc.save();
-    return (saved.toObject ? saved.toObject() : saved) as IAuth;
-  }
-  if (doc && doc._id) {
-    const { _id, ...data } = doc;
-    const updated = await updateById(_id, data);
-    return updated as IAuth;
-  }
-  return doc as IAuth;
-}
-
-/**
- * Find by email and update, creating the record if none exists (upsert).
- * Used when verifying email OTPs to materialise an Auth record on first sign-up.
- */
-export async function upsertByEmail(email: string, data: Partial<IAuth>): Promise<IAuth> {
-  const doc = await Auth.findOneAndUpdate(
-    { email },
-    data,
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
-  ).lean<IAuth>();
-  return doc as IAuth;
-}
-
-/**
- * Find a live (non-lean) Mongoose Auth document by its ID.
- */
-export async function findDocumentById(id: string | any): Promise<any> {
-  return Auth.findById(id);
-}
-
-/**
- * Find a live (non-lean) Mongoose Auth document by filter.
- */
-export async function findDocument(filter: Record<string, any>): Promise<any> {
-  return Auth.findOne(filter);
+export async function updateById(
+  id: string,
+  data: Partial<Omit<NewUser, "_id">>
+): Promise<Account | null> {
+  const updates = data.email === undefined ? data : { ...data, email: sanitizeEmail(data.email) };
+  const [account] = await runQuery(
+    getDb().update(users).set(updates).where(eq(users._id, id)).returning(accountColumns),
+    EMAIL_TAKEN
+  );
+  return account || null;
 }
 
 const authRepository = {
@@ -106,10 +92,6 @@ const authRepository = {
   findByGoogleIdOrEmail,
   create,
   updateById,
-  save,
-  upsertByEmail,
-  findDocumentById,
-  findDocument,
 };
 
 export default authRepository;

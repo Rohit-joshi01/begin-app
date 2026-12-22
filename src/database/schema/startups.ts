@@ -7,7 +7,7 @@ import type {
   StartupStage,
   StartupVisibility,
 } from "../../shared/types/database.types.ts";
-import { primaryId, timestamps, type JsonItem } from "./columns.ts";
+import { primaryId, timestamps } from "./columns.ts";
 import { users } from "./users.ts";
 
 /**
@@ -34,12 +34,12 @@ export const startups = sqliteTable(
       .notNull()
       .default({ website: "", demo: "", github: "", pitchDeck: "" }),
     invitations: text("invitations", { mode: "json" })
-      .$type<JsonItem<IStartupInvitation>[]>()
+      .$type<IStartupInvitation[]>()
       .notNull()
       .default([]),
-    openRoles: text("open_roles", { mode: "json" }).$type<JsonItem<IOpenRole>[]>().notNull().default([]),
+    openRoles: text("open_roles", { mode: "json" }).$type<IOpenRole[]>().notNull().default([]),
     milestones: text("milestones", { mode: "json" })
-      .$type<JsonItem<IStartupMilestone>[]>()
+      .$type<IStartupMilestone[]>()
       .notNull()
       .default([]),
     isArchived: integer("is_archived", { mode: "boolean" }).notNull().default(false),

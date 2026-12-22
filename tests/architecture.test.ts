@@ -1,4 +1,6 @@
 import assert from "node:assert";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { app } from "../src/app.ts";
 
 /**
@@ -67,7 +69,6 @@ async function runArchitectureTests(): Promise<void> {
   // 3. Verify Module exports
   const authModule = await import("../src/modules/auth/index.ts");
   assert.ok(authModule.authRoutes, "Auth module must export authRoutes");
-  assert.ok(authModule.Auth, "Auth module must export Auth model");
   assert.ok(authModule.authService, "Auth module must export authService");
 
   const onboardingModule = await import("../src/modules/onboarding/index.ts");
@@ -76,36 +77,28 @@ async function runArchitectureTests(): Promise<void> {
 
   const profilesModule = await import("../src/modules/profiles/index.ts");
   assert.ok(profilesModule.profileRoutes, "Profiles module must export profileRoutes");
-  assert.ok(profilesModule.Profile, "Profiles module must export Profile model");
   assert.ok(profilesModule.profileService, "Profiles module must export profileService");
 
   const startupsModule = await import("../src/modules/startups/index.ts");
   assert.ok(startupsModule.startupRoutes, "Startups module must export startupRoutes");
-  assert.ok(startupsModule.Startup, "Startups module must export Startup model");
   assert.ok(startupsModule.startupService, "Startups module must export startupService");
 
   const discoveryModule = await import("../src/modules/discovery/index.ts");
   assert.ok(discoveryModule.discoveryRoutes, "Discovery module must export discoveryRoutes");
-  assert.ok(discoveryModule.Follow, "Discovery module must export Follow model");
-  assert.ok(discoveryModule.Shortlist, "Discovery module must export Shortlist model");
   assert.ok(discoveryModule.discoveryService, "Discovery module must export discoveryService");
 
   const postsModule = await import("../src/modules/posts/index.ts");
   assert.ok(postsModule.postRoutes, "Posts module must export postRoutes");
-  assert.ok(postsModule.Post, "Posts module must export Post model");
 
   const homeModule = await import("../src/modules/home/index.ts");
   assert.ok(homeModule.homeRoutes, "Home module must export homeRoutes");
 
-  // 4. Verify Backward-Compatibility proxies
-  const legacyAuthModel = await import("../models/auth.model.ts").catch(() => import("../models/auth.model.ts"));
-  assert.strictEqual(legacyAuthModel.default, authModule.Auth, "Legacy auth model must re-export Auth");
-
-  const legacyProfileModel = await import("../models/profile.model.ts").catch(() => import("../models/profile.model.ts"));
-  assert.strictEqual(legacyProfileModel.default, profilesModule.Profile, "Legacy profile model must re-export Profile");
-
-  const legacyStartupModel = await import("../models/startup.model.ts").catch(() => import("../models/startup.model.ts"));
-  assert.strictEqual(legacyStartupModel.default, startupsModule.Startup, "Legacy startup model must re-export Startup");
+  // 4. Verify the app no longer loads MongoDB (only the one-time copy command does)
+  const appFiles = readdirSync("src", { recursive: true }).map(String).filter((file) => file.endsWith(".ts"));
+  for (const file of appFiles) {
+    const usesMongo = readFileSync(path.join("src", file), "utf8").includes('from "mongoose"');
+    assert.strictEqual(usesMongo, false, `${file} must not use Mongoose`);
+  }
 
   console.log("PASS: Architecture, route registration, and compatibility tests succeeded!");
 }

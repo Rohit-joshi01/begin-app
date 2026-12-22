@@ -97,7 +97,7 @@ export const getCurrentUser = async (req: Request, res: Response) => {
       return res.status(401).json({ success: false, message: "Unauthorized" });
     }
 
-    const profile = await profileRepository.findByUserId(user._id as any);
+    const profile = await profileRepository.findByUserId(user._id);
     const isOnboarded = Boolean(profile?.isOnboarded);
     const resolvedSkills =
       profile?.skills?.length

@@ -18,6 +18,28 @@ export type BuilderRoleConstant = (typeof BUILDER_ROLES)[keyof typeof BUILDER_RO
 
 
 
+export const COMPANION_IDS = [
+  "you",
+  "meera",
+  "dev",
+  "sana",
+  "kabir",
+  "isha",
+  "nisha",
+  "farhan",
+  "ishaan",
+  "riya",
+] as const;
+
+export const MILESTONE_TYPES = [
+  "Idea validated",
+  "Prototype ready",
+  "First users",
+  "Launched",
+  "Won event",
+  "Custom update",
+] as const;
+
 export const STARTUP_STAGES = {
   IDEA: "Idea",
   BUILDING_MVP: "Building MVP",

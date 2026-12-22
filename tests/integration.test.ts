@@ -1,11 +1,12 @@
 import "./setup.ts"; // must stay first, before the app reads its settings
 import assert from "node:assert";
-import mongoose from "mongoose";
-import { connectDB, disconnectDB } from "../src/infrastructure/database/connection.ts";
-import { Auth, authService } from "../src/modules/auth/index.ts";
-import { Profile, profileService } from "../src/modules/profiles/index.ts";
-import { Startup, startupService } from "../src/modules/startups/index.ts";
+import { getDb } from "../src/database/client.ts";
+import { startTestDb, stopTestDb } from "./helpers/testDb.ts";
+import { authService } from "../src/modules/auth/index.ts";
+import { profileService } from "../src/modules/profiles/index.ts";
+import { startupService } from "../src/modules/startups/index.ts";
 import { discoveryService } from "../src/modules/discovery/index.ts";
+import { generateId } from "../src/shared/utils/id.utils.ts";
 import { calculateProfileCompletion } from "../src/shared/helpers/profileCompletion.helper.ts";
 
 /**
@@ -17,8 +18,8 @@ async function runIntegrationTests(): Promise<void> {
   console.log("Running Backend Integration Tests...");
 
   // 1. Database Connection
-  await connectDB();
-  assert.strictEqual(mongoose.connection.readyState, 1, "Database should be connected");
+  const db = await startTestDb();
+  assert.strictEqual(getDb(), db, "Database should be connected");
   console.log("PASS: Database connected successfully.");
 
   const testEmail = `test.user.${Date.now()}@college.edu`;
@@ -69,7 +70,7 @@ async function runIntegrationTests(): Promise<void> {
   // Verify privacy masking for other users
   const publicView: any = await profileService.getPublicProfileById(
     withWork._id.toString(),
-    new mongoose.Types.ObjectId() // different requester
+    generateId() // different requester
   );
   assert.strictEqual(publicView.year, undefined, "Year should be masked by privacy setting");
   assert.strictEqual(publicView.branch, "Computer Science", "Branch should be visible when hideBranch is false");
@@ -99,7 +100,7 @@ async function runIntegrationTests(): Promise<void> {
   // Verify stealth masking for third-party viewer
   const nonMemberView: any = await startupService.getStartupById(
     newStartup._id,
-    new mongoose.Types.ObjectId() // different requester
+    generateId() // different requester
   );
   assert.strictEqual(nonMemberView.name, "Integration Venture", "Startup name should be preserved");
   assert.strictEqual(nonMemberView.problem, undefined, "Problem should be omitted in stealth mode");
@@ -123,7 +124,7 @@ async function runIntegrationTests(): Promise<void> {
   assert.ok(Array.isArray(suggested.recommendedStartups), "Should return recommended startups array");
 
   // Follow & Shortlist
-  const otherTargetId = new mongoose.Types.ObjectId();
+  const otherTargetId = generateId();
   const followRes1 = await discoveryService.toggleFollow(testUserId, "USER", otherTargetId);
   assert.strictEqual(followRes1.isFollowing, true, "First toggle should follow");
   const followRes2 = await discoveryService.toggleFollow(testUserId, "USER", otherTargetId);
@@ -134,14 +135,7 @@ async function runIntegrationTests(): Promise<void> {
   const shortlistData = await discoveryService.getShortlist(testUserId);
   assert.strictEqual(shortlistData.startups.length, 1, "Shortlist should contain saved startup");
 
-  // 6. Cleanup
-  console.log("Cleaning up test artifacts...");
-  await Startup.deleteOne({ _id: newStartup._id });
-  await Profile.deleteOne({ userId: testUserId });
-  await Auth.deleteOne({ _id: testUserId });
-  await discoveryService.toggleShortlist(testUserId, "STARTUP", newStartup._id);
-
-  await disconnectDB();
+  await stopTestDb();
   console.log("ALL INTEGRATION TESTS PASSED CLEANLY!");
 }
 

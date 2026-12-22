@@ -16,9 +16,7 @@ describe("test database", () => {
     expect(config.env).toBe("test");
     expect(config.database.tursoUrl).toBe("");
     expect(config.database.tursoAuthToken).toBe("");
-    expect(config.database.mongoUri).toBe(
-      process.env.MONGO_URI_TEST || "mongodb://localhost:27017/begin_test"
-    );
+    expect(config.database.mongoUri).toBe("");
     await expect(connectDB()).rejects.toThrow(/TURSO_DATABASE_URL is not defined/);
   });
 

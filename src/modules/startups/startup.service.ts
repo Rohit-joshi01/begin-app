@@ -1,6 +1,10 @@
-import startupRepository from "./startup.repository.ts";
+import { and, eq, or } from "drizzle-orm";
+import { startups } from "../../database/schema/index.ts";
+import { contains, hasItem, someItemContains } from "../../database/sql-helpers.ts";
+import startupRepository, { type StartupChanges } from "./startup.repository.ts";
 import profileRepository from "../profiles/profile.repository.ts";
-import Auth from "../auth/models/auth.model.ts";
+import authRepository from "../auth/auth.repository.ts";
+import { generateId } from "../../shared/utils/id.utils.ts";
 import {
   NotFoundError,
   ForbiddenError,
@@ -28,7 +32,7 @@ function sanitizeTags(tags: any): string[] {
     .filter(Boolean);
 }
 
-export async function createStartup(ownerId: string | any, data: any): Promise<IStartup> {
+export async function createStartup(ownerId: string, data: any): Promise<IStartup> {
   const { name, pitch, problem, solution, industryTags, stage, links, visibility } = data;
 
   if (!name || !name.trim()) {
@@ -55,13 +59,6 @@ export async function createStartup(ownerId: string | any, data: any): Promise<I
     stage: selectedStage,
     visibility: selectedVisibility,
     ownerId,
-    teamMembers: [
-      {
-        userId: ownerId,
-        role: "Founder",
-        joinedDate: new Date(),
-      },
-    ],
     links: {
       website: (links?.website || "").trim(),
       demo: (links?.demo || "").trim(),
@@ -70,46 +67,23 @@ export async function createStartup(ownerId: string | any, data: any): Promise<I
     },
   });
 
-  const profileDoc = await profileRepository.findDocumentByUserId(ownerId);
-  if (profileDoc) {
-    if (!profileDoc.linkedStartups) profileDoc.linkedStartups = [];
-    profileDoc.linkedStartups.push({
-      startupId: startup._id,
-      name: startup.name,
-      stage: startup.stage,
-      role: "Founder",
-    });
-    await profileRepository.save(profileDoc);
-  }
+  // Having a startup counts towards the completion score and builder badge
+  await profileRepository.refresh(ownerId);
 
   return startup;
 }
 
-export async function getStartupById(startupId: string | any, requesterUserId: string | any = null): Promise<any> {
-  const startup = await startupRepository.findById(startupId, {
-    populate: [
-      { path: "ownerId", select: "email" },
-      { path: "teamMembers.userId", select: "email" },
-    ],
-  });
+export async function getStartupById(startupId: string, requesterUserId: string | null = null): Promise<any> {
+  const startup = await startupRepository.findById(startupId, true);
 
   if (!startup || startup.isArchived) {
     return null;
   }
 
-  const ownerIdString = ((startup.ownerId as any)?._id || startup.ownerId)?.toString();
-  const requesterIdString = requesterUserId?.toString();
+  const isOwner = (startup.ownerId as any)._id === requesterUserId;
+  const isMember = isOwner || startup.teamMembers.some((m: any) => m.userId._id === requesterUserId);
 
-  const isOwner = Boolean(requesterIdString && ownerIdString === requesterIdString);
-  const isMember = Boolean(
-    isOwner ||
-      (requesterIdString &&
-        startup.teamMembers?.some(
-          (m: any) => ((m.userId as any)?._id || m.userId)?.toString() === requesterIdString
-        ))
-  );
-
-  const startupObject: any = (startup as any).toObject ? (startup as any).toObject() : { ...startup };
+  const startupObject: any = { ...startup };
 
   if (startupObject.visibility === "STEALTH" && !isOwner && !isMember) {
     delete startupObject.problem;
@@ -127,42 +101,31 @@ export async function getStartupById(startupId: string | any, requesterUserId: s
   return startupObject;
 }
 
-export async function listStartups(queryParams: any = {}, requesterUserId: string | any = null): Promise<any[]> {
-  const { stage, industry, search } = queryParams;
-  const filter: any = { isArchived: false };
+export async function listStartups(queryParams: any = {}, requesterUserId: string | null = null): Promise<any[]> {
+  const stage = VALID_STAGES.includes(queryParams.stage) ? (queryParams.stage as StartupStage) : null;
+  const industry = queryParams.industry?.trim();
+  const search = queryParams.search?.trim();
 
-  if (stage && VALID_STAGES.includes(stage)) {
-    filter.stage = stage;
-  }
+  const found = await startupRepository.findMany(
+    and(
+      eq(startups.isArchived, false),
+      stage ? eq(startups.stage, stage) : undefined,
+      industry ? hasItem(startups.industryTags, industry) : undefined,
+      search
+        ? or(
+            contains(startups.name, search),
+            contains(startups.pitch, search),
+            someItemContains(startups.industryTags, search)
+          )
+        : undefined
+    )
+  );
 
-  if (industry && industry.trim()) {
-    filter.industryTags = { $regex: new RegExp(`^${industry.trim()}$`, "i") };
-  }
+  return found.map((s: any) => {
+    const isOwner = s.ownerId._id === requesterUserId;
+    const isMember = isOwner || s.teamMembers.some((m: any) => m.userId === requesterUserId);
 
-  if (search && search.trim()) {
-    const regex = new RegExp(search.trim(), "i");
-    filter.$or = [{ name: regex }, { pitch: regex }, { industryTags: regex }];
-  }
-
-  const startups = await startupRepository.findMany(filter, {
-    populate: [{ path: "ownerId", select: "email" }],
-    sort: { createdAt: -1 },
-  });
-
-  const requesterIdString = requesterUserId?.toString();
-
-  return startups.map((s: any) => {
-    const ownerIdString = (s.ownerId?._id || s.ownerId)?.toString();
-    const isOwner = Boolean(requesterIdString && ownerIdString === requesterIdString);
-    const isMember = Boolean(
-      isOwner ||
-        (requesterIdString &&
-          s.teamMembers?.some(
-            (m: any) => (m.userId?._id || m.userId)?.toString() === requesterIdString
-          ))
-    );
-
-    const sObj = s.toObject ? s.toObject() : { ...s };
+    const sObj = { ...s };
 
     if (sObj.visibility === "STEALTH" && !isOwner && !isMember) {
       delete sObj.problem;
@@ -180,33 +143,34 @@ export async function listStartups(queryParams: any = {}, requesterUserId: strin
   });
 }
 
-export async function updateStartup(startupId: string | any, userId: string | any, updateData: any): Promise<IStartup> {
-  const startup = await startupRepository.findDocumentById(startupId);
+export async function updateStartup(startupId: string, userId: string, updateData: any): Promise<IStartup> {
+  const startup = await startupRepository.findById(startupId);
   if (!startup || startup.isArchived) {
     throw new NotFoundError("Startup not found.");
   }
 
-  if (startup.ownerId.toString() !== userId.toString()) {
+  if (startup.ownerId !== userId) {
     throw new ForbiddenError("Only the venture owner can modify startup information.");
   }
 
-  const editableFields = ["name", "pitch", "problem", "solution", "visibility"];
+  const changes: StartupChanges = {};
+  const editableFields = ["name", "pitch", "problem", "solution", "visibility"] as const;
   editableFields.forEach((field) => {
     if (updateData[field] !== undefined) {
-      startup[field] = typeof updateData[field] === "string" ? updateData[field].trim() : updateData[field];
+      changes[field] = typeof updateData[field] === "string" ? updateData[field].trim() : updateData[field];
     }
   });
 
   if (updateData.stage && VALID_STAGES.includes(updateData.stage)) {
-    startup.stage = updateData.stage;
+    changes.stage = updateData.stage;
   }
 
   if (updateData.industryTags !== undefined) {
-    startup.industryTags = sanitizeTags(updateData.industryTags);
+    changes.industryTags = sanitizeTags(updateData.industryTags);
   }
 
   if (updateData.links) {
-    startup.links = {
+    changes.links = {
       website: (updateData.links.website || startup.links?.website || "").trim(),
       demo: (updateData.links.demo || startup.links?.demo || "").trim(),
       github: (updateData.links.github || startup.links?.github || "").trim(),
@@ -214,19 +178,12 @@ export async function updateStartup(startupId: string | any, userId: string | an
     };
   }
 
-  const saved = await startupRepository.save(startup);
-
-  await profileRepository.updateByUserId(userId, {
-    "linkedStartups.$[elem].name": saved.name,
-    "linkedStartups.$[elem].stage": saved.stage,
-  });
-
-  return saved;
+  return startupRepository.updateById(startupId, changes);
 }
 
 export async function inviteTeamMember(
-  startupId: string | any,
-  ownerId: string | any,
+  startupId: string,
+  ownerId: string,
   { email, role }: { email: string; role?: string }
 ): Promise<IStartup> {
   if (!email || !email.trim()) {
@@ -234,13 +191,13 @@ export async function inviteTeamMember(
   }
 
   const normalizedEmail = email.toLowerCase().trim();
-  const startup = await startupRepository.findDocumentById(startupId);
+  const startup = await startupRepository.findById(startupId);
 
   if (!startup || startup.isArchived) {
     throw new NotFoundError("Startup not found.");
   }
 
-  if (startup.ownerId.toString() !== ownerId.toString()) {
+  if (startup.ownerId !== ownerId) {
     throw new ForbiddenError("Only the startup founder can invite team members.");
   }
 
@@ -251,207 +208,163 @@ export async function inviteTeamMember(
     throw new BadRequestError("An invitation is already pending for this email address.");
   }
 
-  const registeredUser = await Auth.findOne({ email: normalizedEmail }).lean();
+  const memberRole = (role || "Team Member").trim();
+  const registeredUser = await authRepository.findByEmail(normalizedEmail);
 
-  if (registeredUser) {
-    const isAlreadyMember = startup.teamMembers.some(
-      (m: any) => m.userId.toString() === registeredUser._id.toString()
-    );
-    if (isAlreadyMember) {
-      throw new BadRequestError("This user is already a member of the venture.");
-    }
-
-    startup.teamMembers.push({
-      userId: registeredUser._id,
-      role: (role || "Team Member").trim(),
-      joinedDate: new Date(),
-    });
-
-    const userProfile = await profileRepository.findDocumentByUserId(registeredUser._id);
-    if (userProfile) {
-      if (!userProfile.linkedStartups) userProfile.linkedStartups = [];
-      userProfile.linkedStartups.push({
-        startupId: startup._id,
-        name: startup.name,
-        stage: startup.stage,
-        role: (role || "Team Member").trim(),
-      });
-      await profileRepository.save(userProfile);
-    }
+  if (registeredUser && startup.teamMembers.some((m) => m.userId === registeredUser._id)) {
+    throw new BadRequestError("This user is already a member of the venture.");
   }
 
-  startup.invitations.push({
-    email: normalizedEmail,
-    role: (role || "Team Member").trim(),
-    status: registeredUser ? "ACCEPTED" : "PENDING",
-    invitedAt: new Date(),
-  });
+  const saved = await startupRepository.addInvitation(
+    startupId,
+    {
+      _id: generateId(),
+      email: normalizedEmail,
+      role: memberRole,
+      status: registeredUser ? "ACCEPTED" : "PENDING",
+      invitedAt: new Date().toISOString(),
+    },
+    registeredUser?._id
+  );
+  if (registeredUser) await profileRepository.refresh(registeredUser._id);
 
-  return startupRepository.save(startup);
+  return saved;
 }
 
 export async function removeTeamMember(
-  startupId: string | any,
-  ownerId: string | any,
-  memberUserId: string | any
+  startupId: string,
+  ownerId: string,
+  memberUserId: string
 ): Promise<IStartup> {
-  const startup = await startupRepository.findDocumentById(startupId);
+  const startup = await startupRepository.findById(startupId);
   if (!startup || startup.isArchived) {
     throw new NotFoundError("Startup not found.");
   }
 
-  if (startup.ownerId.toString() !== ownerId.toString()) {
+  if (startup.ownerId !== ownerId) {
     throw new ForbiddenError("Only the startup owner can remove team members.");
   }
 
-  if (memberUserId.toString() === startup.ownerId.toString()) {
+  if (memberUserId === startup.ownerId) {
     throw new BadRequestError("The founder cannot be removed as a team member.");
   }
 
-  startup.teamMembers = startup.teamMembers.filter(
-    (m: any) => m.userId.toString() !== memberUserId.toString()
-  );
+  const saved = await startupRepository.removeMember(startupId, memberUserId);
+  await profileRepository.refresh(memberUserId);
 
-  const profileDoc = await profileRepository.findDocumentByUserId(memberUserId);
-  if (profileDoc && profileDoc.linkedStartups) {
-    profileDoc.linkedStartups = profileDoc.linkedStartups.filter(
-      (ls: any) => ls.startupId?.toString() !== startupId.toString()
-    );
-    await profileRepository.save(profileDoc);
-  }
-
-  return startupRepository.save(startup);
+  return saved;
 }
 
-export async function addOpenRole(startupId: string | any, ownerId: string | any, roleData: any): Promise<IStartup> {
+export async function addOpenRole(startupId: string, ownerId: string, roleData: any): Promise<IStartup> {
   const { title, skillsNeeded, commitmentHours, roleType, equityOrCreditNote } = roleData;
 
   if (!title || !title.trim()) {
     throw new BadRequestError("Role title is required.");
   }
 
-  const startup = await startupRepository.findDocumentById(startupId);
+  const startup = await startupRepository.findById(startupId);
   if (!startup || startup.isArchived) {
     throw new NotFoundError("Startup not found.");
   }
 
-  if (startup.ownerId.toString() !== ownerId.toString()) {
+  if (startup.ownerId !== ownerId) {
     throw new ForbiddenError("Only the startup founder can post open roles.");
   }
 
   const selectedRoleType = VALID_ROLE_TYPES.includes(roleType) ? roleType : "teammate";
 
-  startup.openRoles.push({
+  return startupRepository.addOpenRole(startupId, {
+    _id: generateId(),
     title: title.trim(),
     skillsNeeded: sanitizeTags(skillsNeeded),
     commitmentHours: Math.max(0, parseInt(commitmentHours, 10) || 0),
     roleType: selectedRoleType,
     equityOrCreditNote: (equityOrCreditNote || "").trim(),
     status: "OPEN",
-    createdAt: new Date(),
+    createdAt: new Date().toISOString(),
   });
-
-  return startupRepository.save(startup);
 }
 
-export async function deleteOpenRole(startupId: string | any, ownerId: string | any, roleId: string | any): Promise<IStartup> {
-  const startup = await startupRepository.findDocumentById(startupId);
+export async function deleteOpenRole(startupId: string, ownerId: string, roleId: string): Promise<IStartup> {
+  const startup = await startupRepository.findById(startupId);
   if (!startup || startup.isArchived) {
     throw new NotFoundError("Startup not found.");
   }
 
-  if (startup.ownerId.toString() !== ownerId.toString()) {
+  if (startup.ownerId !== ownerId) {
     throw new ForbiddenError("Only the founder can manage open roles.");
   }
 
-  startup.openRoles = startup.openRoles.filter(
-    (r: any) => r._id.toString() !== roleId.toString()
-  );
-
-  return startupRepository.save(startup);
+  return startupRepository.removeOpenRole(startupId, roleId);
 }
 
-export async function addMilestone(startupId: string | any, ownerId: string | any, milestoneData: any): Promise<IStartup> {
+export async function addMilestone(startupId: string, ownerId: string, milestoneData: any): Promise<IStartup> {
   const { title, milestoneType, description, completedDate } = milestoneData;
 
   if (!title || !title.trim()) {
     throw new BadRequestError("Milestone title is required.");
   }
 
-  const startup = await startupRepository.findDocumentById(startupId);
+  const startup = await startupRepository.findById(startupId);
   if (!startup || startup.isArchived) {
     throw new NotFoundError("Startup not found.");
   }
 
-  if (startup.ownerId.toString() !== ownerId.toString()) {
+  if (startup.ownerId !== ownerId) {
     throw new ForbiddenError("Only the startup founder can record venture milestones.");
   }
 
-  startup.milestones.push({
+  return startupRepository.addMilestone(startupId, {
+    _id: generateId(),
     title: title.trim(),
     milestoneType: milestoneType || "Custom update",
     description: (description || "").trim(),
-    completedDate: completedDate ? new Date(completedDate) : new Date(),
+    completedDate: (completedDate ? new Date(completedDate) : new Date()).toISOString(),
+    createdAt: new Date().toISOString(),
   });
-
-  return startupRepository.save(startup);
 }
 
 export async function transferOwnership(
-  startupId: string | any,
-  currentOwnerId: string | any,
+  startupId: string,
+  currentOwnerId: string,
   newOwnerIdentifier: string
 ): Promise<IStartup> {
   if (!newOwnerIdentifier || !newOwnerIdentifier.trim()) {
     throw new BadRequestError("New owner email or ID is required.");
   }
 
-  const startup = await startupRepository.findDocumentById(startupId);
+  const startup = await startupRepository.findById(startupId);
   if (!startup || startup.isArchived) {
     throw new NotFoundError("Startup not found.");
   }
 
-  if (startup.ownerId.toString() !== currentOwnerId.toString()) {
+  if (startup.ownerId !== currentOwnerId) {
     throw new ForbiddenError("Only the current founder can transfer venture ownership.");
   }
 
-  const query = newOwnerIdentifier.includes("@")
-    ? { email: newOwnerIdentifier.toLowerCase().trim() }
-    : { _id: newOwnerIdentifier };
-
-  const targetAuth = await Auth.findOne(query).lean();
+  const identifier = newOwnerIdentifier.trim();
+  const targetAuth = identifier.includes("@")
+    ? await authRepository.findByEmail(identifier)
+    : await authRepository.findById(identifier);
   if (!targetAuth) {
     throw new NotFoundError("The specified user does not have an active account.");
   }
 
-  startup.ownerId = targetAuth._id;
+  const saved = await startupRepository.transferTo(startupId, targetAuth._id);
+  await profileRepository.refresh(targetAuth._id);
 
-  const isMember = startup.teamMembers.some(
-    (m: any) => m.userId.toString() === targetAuth._id.toString()
-  );
-  if (!isMember) {
-    startup.teamMembers.push({
-      userId: targetAuth._id,
-      role: "Founder",
-      joinedDate: new Date(),
-    });
-  }
-
-  return startupRepository.save(startup);
+  return saved;
 }
 
-export async function archiveStartup(startupId: string | any, ownerId: string | any): Promise<IStartup> {
-  const startup = await startupRepository.findDocumentById(startupId);
+export async function archiveStartup(startupId: string, ownerId: string): Promise<IStartup> {
+  const startup = await startupRepository.findById(startupId);
   if (!startup) {
     throw new NotFoundError("Startup not found.");
   }
 
-  if (startup.ownerId.toString() !== ownerId.toString()) {
+  if (startup.ownerId !== ownerId) {
     throw new ForbiddenError("Only the startup owner can archive this venture.");
   }
 
-  startup.isArchived = true;
-  startup.archivedAt = new Date();
-
-  return startupRepository.save(startup);
+  return startupRepository.updateById(startupId, { isArchived: true, archivedAt: new Date() });
 }

@@ -30,13 +30,32 @@ cd web && npm install
 
 ### 2. Environment variables
 
-Copy `.env.example` to `.env` and fill in your values (`MONGO_URI`, `JWT_SECRET`, etc.):
+Copy `.env.example` to `.env` and fill in your values (`JWT_SECRET`, etc.):
 
 ```bash
 cp .env.example .env
 ```
 
-### 3. Run the development servers
+### 3. Create the database
+
+The app uses [Turso](https://turso.tech). In development it is a local file (`local.db`), so nothing needs to be installed:
+
+```bash
+npm run db:migrate    # Creates the tables. Run it again after pulling new migrations
+npm run seed          # Optional sample data
+```
+
+For a Turso cloud database, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in `.env` first.
+
+If you have data in the old MongoDB database, copy it once instead of running the seed. Stop the app first:
+
+```bash
+docker compose up -d mongodb
+npm run db:copy -- --dry-run    # Shows what would be copied
+npm run db:copy
+```
+
+### 4. Run the development servers
 
 Run the backend and frontend in separate terminals:
 
@@ -50,7 +69,7 @@ npm run dev
 cd web && npm run dev
 ```
 
-### 4. Production
+### 5. Production
 
 ```bash
 # Backend
@@ -60,7 +79,7 @@ npm start
 cd web && npm run build && npm start
 ```
 
-### 5. Useful scripts
+### 6. Useful scripts
 
 ```bash
 # Backend (repo root)

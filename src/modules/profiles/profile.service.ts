@@ -1,5 +1,5 @@
-import profileRepository from "./profile.repository.ts";
-import { calculateProfileCompletion } from "../../shared/helpers/profileCompletion.helper.ts";
+import profileRepository, { type ProfileChanges } from "./profile.repository.ts";
+import { generateId } from "../../shared/utils/id.utils.ts";
 import { NotFoundError, BadRequestError } from "../../shared/errors/index.ts";
 import type { IProfile, IPrivacySettings, PastWorkLinkType } from "../../shared/types/database.types.ts";
 
@@ -34,38 +34,17 @@ function sanitizeStringList(input: any): string[] {
     .filter(Boolean);
 }
 
-export async function getProfileByUserId(userId: string | any): Promise<IProfile | null> {
-  let profileDoc = await profileRepository.findDocumentByUserId(userId);
-  if (!profileDoc) {
-    await profileRepository.create({ userId });
-    profileDoc = await profileRepository.findDocumentByUserId(userId);
-  }
+export async function getProfileByUserId(userId: string): Promise<IProfile | null> {
+  const profile = await profileRepository.refresh(userId, true);
+  if (profile) return profile;
 
-  const { completionPercentage, isBuilder } = calculateProfileCompletion(profileDoc);
-  let changed = false;
-
-  if (profileDoc.profileCompletionPercentage !== completionPercentage) {
-    profileDoc.profileCompletionPercentage = completionPercentage;
-    changed = true;
-  }
-  if (profileDoc.isBuilder !== isBuilder) {
-    profileDoc.isBuilder = isBuilder;
-    profileDoc.builderBadgeAwardedAt = isBuilder
-      ? profileDoc.builderBadgeAwardedAt || new Date()
-      : null;
-    changed = true;
-  }
-
-  if (changed) {
-    await profileRepository.save(profileDoc);
-  }
-
+  await profileRepository.create({ userId });
   return profileRepository.findByUserId(userId, true);
 }
 
 export async function getPublicProfileById(
   identifier: string,
-  requesterUserId: string | any = null
+  requesterUserId: string | null = null
 ): Promise<any> {
   let profile: any = null;
 
@@ -82,7 +61,7 @@ export async function getPublicProfileById(
 
   const isOwner =
     requesterUserId &&
-    profile.userId?._id?.toString() === requesterUserId.toString();
+    profile.userId?._id === requesterUserId;
 
   const profileObject: any = { ...profile };
 
@@ -101,12 +80,13 @@ export async function getPublicProfileById(
   return profileObject;
 }
 
-export async function updateProfile(userId: string | any, updateData: any): Promise<IProfile> {
-  const profile = (await profileRepository.findDocumentByUserId(userId)) as any;
+export async function updateProfile(userId: string, updateData: any): Promise<IProfile> {
+  const profile = await profileRepository.findByUserId(userId);
   if (!profile) {
     throw new NotFoundError("Profile not found.");
   }
 
+  const changes: ProfileChanges = {};
   const fields = [
     "fullName",
     "college",
@@ -117,40 +97,36 @@ export async function updateProfile(userId: string | any, updateData: any): Prom
     "role",
     "weeklyHoursAvailable",
     "isOnboarded",
-  ];
+  ] as const;
 
   fields.forEach((field) => {
     if (updateData[field] !== undefined) {
-      if (typeof updateData[field] === "string") {
-        profile[field] = updateData[field].trim();
-      } else {
-        profile[field] = updateData[field];
-      }
+      changes[field] = typeof updateData[field] === "string" ? updateData[field].trim() : updateData[field];
     }
   });
 
   if (updateData.availabilityStatus) {
     if (VALID_AVAILABILITY.includes(updateData.availabilityStatus)) {
-      profile.availabilityStatus = updateData.availabilityStatus;
+      changes.availabilityStatus = updateData.availabilityStatus;
     } else {
       throw new BadRequestError("Invalid availability status value.");
     }
   }
 
   if (updateData.skills !== undefined) {
-    profile.skills = sanitizeStringList(updateData.skills);
+    changes.skills = sanitizeStringList(updateData.skills);
   }
 
   if (updateData.interests !== undefined) {
-    profile.interests = sanitizeStringList(updateData.interests);
+    changes.interests = sanitizeStringList(updateData.interests);
   }
 
   if (updateData.lookingFor !== undefined) {
-    profile.lookingFor = sanitizeStringList(updateData.lookingFor);
+    changes.lookingFor = sanitizeStringList(updateData.lookingFor);
   }
 
   if (updateData.socialLinks) {
-    profile.socialLinks = {
+    changes.socialLinks = {
       linkedin: (updateData.socialLinks.linkedin || profile.socialLinks?.linkedin || "").trim(),
       github: (updateData.socialLinks.github || profile.socialLinks?.github || "").trim(),
       twitter: (updateData.socialLinks.twitter || profile.socialLinks?.twitter || "").trim(),
@@ -159,14 +135,14 @@ export async function updateProfile(userId: string | any, updateData: any): Prom
   }
 
   if (updateData.founderDetails) {
-    profile.founderDetails = {
+    changes.founderDetails = {
       startupName: (updateData.founderDetails.startupName || profile.founderDetails?.startupName || "").trim(),
       stage: (updateData.founderDetails.stage || profile.founderDetails?.stage || "").trim(),
     };
   }
 
   if (updateData.privacy) {
-    profile.privacy = {
+    changes.privacy = {
       hideYear:
         updateData.privacy.hideYear !== undefined
           ? Boolean(updateData.privacy.hideYear)
@@ -182,11 +158,11 @@ export async function updateProfile(userId: string | any, updateData: any): Prom
     };
   }
 
-  return profileRepository.save(profile);
+  return (await profileRepository.updateByUserId(userId, changes)) as IProfile;
 }
 
 export async function addPastWork(
-  userId: string | any,
+  userId: string,
   { title, url, linkType, description }: { title: string; url: string; linkType?: string; description?: string }
 ): Promise<IProfile> {
   if (!title || !title.trim()) {
@@ -196,58 +172,51 @@ export async function addPastWork(
     throw new BadRequestError("Project URL is required.");
   }
 
-  const profile = (await profileRepository.findDocumentByUserId(userId)) as any;
-  if (!profile) {
-    throw new NotFoundError("Profile not found.");
-  }
-
   const selectedLinkType =
     linkType && VALID_LINK_TYPES.includes(linkType) ? (linkType as PastWorkLinkType) : "Portfolio";
 
-  profile.pastWork.push({
+  const profile = await profileRepository.addPastWork(userId, {
+    _id: generateId(),
     title: title.trim(),
     url: url.trim(),
     linkType: selectedLinkType,
     description: (description || "").trim(),
+    createdAt: new Date().toISOString(),
   });
-
-  return profileRepository.save(profile);
-}
-
-export async function updateAvatar(userId: string | any, avatarUrl: string): Promise<IProfile> {
-  const profile = (await profileRepository.findDocumentByUserId(userId)) as any;
   if (!profile) {
     throw new NotFoundError("Profile not found.");
   }
-  profile.avatarUrl = avatarUrl;
-  return profileRepository.save(profile);
+  return profile;
 }
 
-export async function deletePastWork(userId: string | any, pastWorkId: string | any): Promise<IProfile> {
-  const profile = (await profileRepository.findDocumentByUserId(userId)) as any;
+export async function updateAvatar(userId: string, avatarUrl: string): Promise<IProfile> {
+  const profile = await profileRepository.updateByUserId(userId, { avatarUrl });
   if (!profile) {
     throw new NotFoundError("Profile not found.");
   }
+  return profile;
+}
 
-  profile.pastWork = profile.pastWork.filter(
-    (item: any) => item._id.toString() !== pastWorkId.toString()
-  );
-
-  return profileRepository.save(profile);
+export async function deletePastWork(userId: string, pastWorkId: string): Promise<IProfile> {
+  const profile = await profileRepository.removePastWork(userId, pastWorkId);
+  if (!profile) {
+    throw new NotFoundError("Profile not found.");
+  }
+  return profile;
 }
 
 export const removePastWork = deletePastWork;
 
 export async function updatePrivacySettings(
-  userId: string | any,
+  userId: string,
   privacyUpdates: any
 ): Promise<IPrivacySettings> {
-  const profile = (await profileRepository.findDocumentByUserId(userId)) as any;
+  const profile = await profileRepository.findByUserId(userId);
   if (!profile) {
     throw new NotFoundError("Profile not found.");
   }
 
-  profile.privacy = {
+  const privacy: IPrivacySettings = {
     hideYear:
       privacyUpdates.hideYear !== undefined
         ? Boolean(privacyUpdates.hideYear)
@@ -262,6 +231,6 @@ export async function updatePrivacySettings(
         : profile.privacy?.allowIntroRequests,
   };
 
-  const saved = (await profileRepository.save(profile)) as IProfile;
-  return saved.privacy;
+  await profileRepository.updateByUserId(userId, { privacy });
+  return privacy;
 }

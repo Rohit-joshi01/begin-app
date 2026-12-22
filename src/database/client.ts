@@ -1,4 +1,5 @@
 import { createClient, type Client } from "@libsql/client";
+import { sql } from "drizzle-orm";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import config from "../config/env.ts";
 import * as schema from "./schema/index.ts";
@@ -58,6 +59,17 @@ export const getDb = (): Database => {
     throw new Error("Database is not connected. Call connectDB() first.");
   }
   return db;
+};
+
+/**
+ * Stops with a clear message when the migrations were never run. Without this
+ * check, the server would start and then fail on every request.
+ */
+export const requireTables = async (): Promise<void> => {
+  const tables = await getDb().all(sql`SELECT name FROM sqlite_master WHERE name = 'users'`);
+  if (tables.length === 0) {
+    throw new Error("The Turso tables don't exist yet. Run `npm run db:migrate` first.");
+  }
 };
 
 export default connectDB;

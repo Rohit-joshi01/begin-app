@@ -11,5 +11,5 @@ process.env.NODE_ENV = "test";
 process.env.TURSO_DATABASE_URL = "";
 process.env.TURSO_AUTH_TOKEN = "";
 
-// Until MongoDB is removed, its tests use a separate database as well.
-process.env.MONGO_URI = process.env.MONGO_URI_TEST || "mongodb://localhost:27017/begin_test";
+// Only the one-time copy command still uses MongoDB, and no test connects to it.
+process.env.MONGO_URI = "";

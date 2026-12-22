@@ -1,12 +1,14 @@
 import { Buffer } from "node:buffer";
-import { Types, type PipelineStage } from "mongoose";
-import colleges from "../../../shared/colleges.json" with { type: "json" };
-import Auth from "../auth/models/auth.model.ts";
-import Profile, { COMPANION_IDS } from "../profiles/models/profile.model.ts";
-import Follow from "../discovery/models/follow.model.ts";
-import Shortlist from "../discovery/models/shortlist.model.ts";
-import Block from "./models/block.model.ts";
-import { escapeRegex } from "../../shared/utils/string.utils.ts";
+import { and, eq, ne, type SQL } from "drizzle-orm";
+import { profiles } from "../../database/schema/index.ts";
+import authRepository from "../auth/auth.repository.ts";
+import profileRepository from "../profiles/profile.repository.ts";
+import followRepository from "../discovery/follow.repository.ts";
+import shortlistRepository from "../discovery/shortlist.repository.ts";
+import peopleRepository, { matchesSearch } from "./people.repository.ts";
+import { COMPANION_IDS } from "../../shared/constants/index.ts";
+import { effectiveCity, effectiveSkills, normalizeKey } from "../../shared/helpers/peopleKeys.helper.ts";
+import { isId } from "../../shared/utils/id.utils.ts";
 import {
   BadRequestError,
   ForbiddenError,
@@ -29,214 +31,57 @@ import type { ListPeopleQuery, PeopleTab } from "./people.validation.ts";
 export const PAGE_SIZE = 20;
 
 const PAST_WORK_LINK_TYPES = ["GitHub", "Behance", "Portfolio", "Figma", "Live Demo", "Other"];
-const COLLEGE_CITIES: { name: string; city: string }[] = colleges;
-const COLLEGE_CITY = new Map(COLLEGE_CITIES.map((c) => [c.name, c.city]));
-const COMPANIONS = new Set<string>(COMPANION_IDS.filter(Boolean) as string[]);
-
-// ── Normalisation (case and spacing never matter; spelling does) ─────────────
-
-export function normalizeKey(value: unknown): string {
-  return String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-/** The person's own city, or their college's city when they left it blank. */
-export function effectiveCity(p: { city?: string | null; college?: string | null }): string {
-  return (p.city ?? "").trim() || COLLEGE_CITY.get(p.college ?? "") || "";
-}
-
-/** Skills as the person wrote them (first spelling wins), from either field. */
-export function effectiveSkills(p: { skills?: string[] | null; joinerDetails?: { skills?: string[] | null } | null }): string[] {
-  const source = p.skills?.length ? p.skills : (p.joinerDetails?.skills ?? []);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of source) {
-    const display = String(raw ?? "").trim().replace(/\s+/g, " ");
-    const key = display.toLowerCase();
-    if (key && !seen.has(key)) {
-      seen.add(key);
-      out.push(display);
-    }
-  }
-  return out;
-}
-
-// The same normalisation as aggregation expressions, so the database filters
-// on exactly the keys the code above produces.
-function normExpr(input: unknown) {
-  return {
-    $trim: {
-      input: {
-        $reduce: {
-          input: {
-            $filter: {
-              input: { $split: [{ $toLower: { $trim: { input: { $ifNull: [input, ""] } } } }, " "] },
-              as: "part",
-              cond: { $ne: ["$$part", ""] },
-            },
-          },
-          initialValue: "",
-          in: { $concat: ["$$value", " ", "$$this"] },
-        },
-      },
-    },
-  };
-}
-
-const cityKeyExpr = {
-  $let: {
-    vars: { own: normExpr("$city") },
-    in: {
-      $cond: [
-        { $ne: ["$$own", ""] },
-        "$$own",
-        normExpr({
-          $arrayElemAt: [
-            {
-              $map: {
-                input: {
-                  $filter: {
-                    input: { $literal: COLLEGE_CITIES },
-                    as: "c",
-                    cond: { $eq: ["$$c.name", "$college"] },
-                  },
-                },
-                as: "c",
-                in: "$$c.city",
-              },
-            },
-            0,
-          ],
-        }),
-      ],
-    },
-  },
-};
-
-const skillKeysExpr = {
-  $setUnion: [
-    {
-      $filter: {
-        input: {
-          $map: {
-            input: {
-              $cond: [
-                { $gt: [{ $size: { $ifNull: ["$skills", []] } }, 0] },
-                "$skills",
-                { $ifNull: ["$joinerDetails.skills", []] },
-              ],
-            },
-            as: "s",
-            in: normExpr("$$s"),
-          },
-        },
-        as: "k",
-        cond: { $ne: ["$$k", ""] },
-      },
-    },
-    [],
-  ],
-};
+const COMPANIONS = new Set<string>(COMPANION_IDS);
 
 // ── Viewer ───────────────────────────────────────────────────────────────────
 
 export interface Viewer {
-  userId: Types.ObjectId;
-  profileId: Types.ObjectId;
+  userId: string;
+  profileId: string;
   college: string;
   cityKey: string;
   skillKeys: string[];
   isFounder: boolean;
-  hiddenUserIds: Types.ObjectId[];
+  hiddenUserIds: string[];
 }
 
 export async function getViewer(userId: string): Promise<Viewer> {
-  if (!Types.ObjectId.isValid(userId)) throw new UnauthorizedError("Please log in.");
-  const id = new Types.ObjectId(userId);
-
-  const [account, profile, blocks] = await Promise.all([
-    Auth.findById(id).select("isActive").lean(),
-    Profile.findOne({ userId: id }).lean(),
-    Block.find({ $or: [{ blockerId: id }, { blockedId: id }] }).select("blockerId blockedId").lean(),
+  const [account, profile, blockedIds] = await Promise.all([
+    authRepository.findById(userId),
+    profileRepository.findByUserId(userId),
+    peopleRepository.findBlockedIds(userId),
   ]);
 
   if (!account || !account.isActive) throw new UnauthorizedError("Please log in.");
   if (!profile || !profile.isOnboarded) throw new ForbiddenError("Finish onboarding first.");
 
-  const hiddenUserIds = [id, ...blocks.map((b) => (b.blockerId.equals(id) ? b.blockedId : b.blockerId))];
-
   return {
-    userId: id,
-    profileId: profile._id as Types.ObjectId,
-    college: (profile.college ?? "").trim(),
-    cityKey: normalizeKey(effectiveCity(profile as any)),
-    skillKeys: effectiveSkills(profile as any).map(normalizeKey),
+    userId,
+    profileId: profile._id,
+    college: profile.college.trim(),
+    cityKey: normalizeKey(effectiveCity(profile)),
+    skillKeys: effectiveSkills(profile).map(normalizeKey),
     isFounder: profile.role === "FOUNDER" || profile.role === "BOTH",
-    hiddenUserIds,
+    hiddenUserIds: [userId, ...blockedIds],
   };
 }
 
 // ── Filters ──────────────────────────────────────────────────────────────────
 
 /** null = this tab can't have anyone for this viewer (e.g. no city known). */
-function tabMatch(tab: PeopleTab, viewer: Viewer): Record<string, unknown> | null {
+function tabMatch(tab: PeopleTab, viewer: Viewer): SQL | undefined | null {
+  const inMyCity = eq(profiles.cityKey, viewer.cityKey);
   switch (tab) {
     case "campus":
-      return viewer.college ? { college: viewer.college } : null;
+      return viewer.college ? eq(profiles.college, viewer.college) : null;
     case "nearby":
-      return viewer.cityKey ? { _cityKey: viewer.cityKey, college: { $ne: viewer.college } } : null;
+      return viewer.cityKey ? and(inMyCity, ne(profiles.college, viewer.college)) : null;
     case "city":
-      return viewer.cityKey ? { _cityKey: viewer.cityKey } : null;
+      return viewer.cityKey ? inMyCity : null;
     case "explore":
-      return viewer.cityKey ? { _cityKey: { $ne: viewer.cityKey } } : {};
+      return viewer.cityKey ? ne(profiles.cityKey, viewer.cityKey) : undefined;
   }
 }
-
-/** Matches the start of any word in the name or in a skill. */
-function searchMatch(q: string): Record<string, unknown> {
-  if (!q) return {};
-  const pattern = new RegExp(`(^|\\s)${escapeRegex(q)}`, "i");
-  return { $or: [{ fullName: pattern }, { _skillKeys: pattern }] };
-}
-
-function hasFitExpr(viewer: Viewer) {
-  const mine = { $literal: viewer.skillKeys };
-  const shared = { $gt: [{ $size: { $setIntersection: ["$_skillKeys", mine] } }, 0] };
-  const complementary = viewer.isFounder
-    ? {
-        $and: [
-          { $in: ["$role", ["JOINER", "BOTH"]] },
-          { $gt: [{ $size: { $setDifference: ["$_skillKeys", mine] } }, 0] },
-        ],
-      }
-    : false;
-  return { $cond: [{ $or: [shared, complementary] }, 1, 0] };
-}
-
-/** Visible people matching `match`, with derived keys and the fit flag. */
-function visiblePipeline(viewer: Viewer, preMatch: Record<string, unknown>, postMatch: Record<string, unknown>): PipelineStage[] {
-  return [
-    { $match: { ...preMatch, isOnboarded: true, userId: { $nin: viewer.hiddenUserIds } } },
-    { $addFields: { _cityKey: cityKeyExpr, _skillKeys: skillKeysExpr } },
-    { $match: postMatch },
-    {
-      $lookup: {
-        from: Auth.collection.name,
-        localField: "userId",
-        foreignField: "_id",
-        pipeline: [{ $match: { isActive: true } }, { $project: { _id: 1 } }],
-        as: "_account",
-      },
-    },
-    { $match: { "_account.0": { $exists: true } } },
-    { $addFields: { _fit: hasFitExpr(viewer) } },
-  ];
-}
-
-const OUTPUT_FIELDS = {
-  userId: 1, fullName: 1, college: 1, city: 1, branch: 1, year: 1, bio: 1,
-  hoursPerWeek: 1, currentGoal: 1, skills: 1, "joinerDetails.skills": 1,
-  pastWork: 1, companion: 1, role: 1, privacy: 1, _fit: 1,
-};
 
 // ── Cursor (fit group + id, so paging never repeats or skips) ────────────────
 
@@ -249,7 +94,7 @@ function encodeCursor(c: Cursor): string {
 function decodeCursor(raw: string): Cursor {
   try {
     const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
-    if ((c.f === 0 || c.f === 1) && typeof c.id === "string" && Types.ObjectId.isValid(c.id)) return c;
+    if ((c.f === 0 || c.f === 1) && isId(c.id)) return c;
   } catch {
     // fall through
   }
@@ -345,14 +190,14 @@ export function toPublicPerson(doc: any, viewer: Viewer, isFollowing: boolean, i
   };
 }
 
-async function relationSets(viewer: Viewer, profileIds: Types.ObjectId[]) {
+async function relationSets(viewer: Viewer, profileIds: string[]) {
   const [follows, saves] = await Promise.all([
-    Follow.find({ followerId: viewer.userId, targetType: "USER", targetId: { $in: profileIds } }).select("targetId").lean(),
-    Shortlist.find({ userId: viewer.userId, itemType: "USER", itemId: { $in: profileIds } }).select("itemId").lean(),
+    followRepository.findByFollower(viewer.userId, profileIds),
+    shortlistRepository.findByUser(viewer.userId, profileIds),
   ]);
   return {
-    following: new Set(follows.map((f) => String(f.targetId))),
-    saved: new Set(saves.map((s) => String(s.itemId))),
+    following: new Set(follows.filter((f) => f.targetType === "USER").map((f) => f.targetId)),
+    saved: new Set(saves.filter((s) => s.itemType === "USER").map((s) => s.itemId)),
   };
 }
 
@@ -360,69 +205,52 @@ async function relationSets(viewer: Viewer, profileIds: Types.ObjectId[]) {
 
 export async function listPeople(viewer: Viewer, query: ListPeopleQuery) {
   const tab = tabMatch(query.tab, viewer);
-  if (!tab) return { people: [], nextCursor: null };
+  if (tab === null) return { people: [], nextCursor: null };
 
-  const stages = visiblePipeline(viewer, {}, { ...tab, ...searchMatch(query.q) });
-  if (query.cursor) {
-    const c = decodeCursor(query.cursor);
-    const id = new Types.ObjectId(c.id);
-    stages.push({ $match: { $or: [{ _fit: { $lt: c.f } }, { _fit: c.f, _id: { $lt: id } }] } });
-  }
-  stages.push({ $sort: { _fit: -1, _id: -1 } }, { $limit: PAGE_SIZE + 1 }, { $project: OUTPUT_FIELDS });
-
-  const rows = await Profile.aggregate(stages);
+  const cursor = query.cursor ? decodeCursor(query.cursor) : null;
+  const rows = await peopleRepository.findPage(
+    viewer,
+    and(tab, matchesSearch(query.q)),
+    PAGE_SIZE + 1,
+    cursor ? { fit: cursor.f, id: cursor.id } : undefined
+  );
   const page = rows.slice(0, PAGE_SIZE);
   const last = page.at(-1);
-  const nextCursor = rows.length > PAGE_SIZE && last ? encodeCursor({ f: last._fit, id: String(last._id) }) : null;
+  const nextCursor = rows.length > PAGE_SIZE && last ? encodeCursor({ f: last.fit, id: last._id }) : null;
 
   const { following, saved } = await relationSets(viewer, page.map((p) => p._id));
   return {
-    people: page.map((p) => toPublicPerson(p, viewer, following.has(String(p._id)), saved.has(String(p._id)))),
+    people: page.map((p) => toPublicPerson(p, viewer, following.has(p._id), saved.has(p._id))),
     nextCursor,
   };
 }
 
 async function findVisible(viewer: Viewer, id: string) {
-  if (!Types.ObjectId.isValid(id)) throw new NotFoundError("Person not found.");
-  const [doc] = await Profile.aggregate([
-    ...visiblePipeline(viewer, { _id: new Types.ObjectId(id) }, {}),
-    { $project: OUTPUT_FIELDS },
-  ]);
-  if (!doc) throw new NotFoundError("Person not found.");
-  return doc;
+  const person = await peopleRepository.findVisible(viewer, id);
+  if (!person) throw new NotFoundError("Person not found.");
+  return person;
 }
 
 export async function getPerson(viewer: Viewer, id: string) {
-  const doc = await findVisible(viewer, id);
-  const { following, saved } = await relationSets(viewer, [doc._id]);
-  return toPublicPerson(doc, viewer, following.has(String(doc._id)), saved.has(String(doc._id)));
+  const person = await findVisible(viewer, id);
+  const { following, saved } = await relationSets(viewer, [person._id]);
+  return toPublicPerson(person, viewer, following.has(person._id), saved.has(person._id));
 }
 
 export type Relation = "follow" | "save";
 
 /** Follow/save (idempotent: repeating or racing never makes duplicates). */
 export async function setRelation(viewer: Viewer, id: string, relation: Relation, on: boolean): Promise<boolean> {
-  if (Types.ObjectId.isValid(id) && viewer.profileId.equals(id)) {
+  if (viewer.profileId === id) {
     throw new BadRequestError(relation === "follow" ? "You can't follow yourself." : "You can't save yourself.");
   }
 
   // Undoing is allowed even if the person is no longer visible.
-  const target = on ? (await findVisible(viewer, id))._id : Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : null;
-  if (!target) throw new NotFoundError("Person not found.");
+  if (on) await findVisible(viewer, id);
+  else if (!isId(id)) throw new NotFoundError("Person not found.");
 
-  const filter =
-    relation === "follow"
-      ? { model: Follow, where: { followerId: viewer.userId, targetType: "USER", targetId: target } }
-      : { model: Shortlist, where: { userId: viewer.userId, itemType: "USER", itemId: target } };
-
-  if (!on) {
-    await (filter.model as any).deleteOne(filter.where);
-    return false;
-  }
-  try {
-    await (filter.model as any).updateOne(filter.where, { $setOnInsert: filter.where }, { upsert: true });
-  } catch (error: any) {
-    if (error?.code !== 11000) throw error; // a parallel request created it first
-  }
-  return true;
+  const repository = relation === "follow" ? followRepository : shortlistRepository;
+  if (on) await repository.add(viewer.userId, "USER", id);
+  else await repository.remove(viewer.userId, "USER", id);
+  return on;
 }

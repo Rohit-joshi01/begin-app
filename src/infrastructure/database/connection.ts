@@ -1,6 +1,6 @@
 /**
  * Re-export proxy - kept for backward compatibility.
- * All new code should import from infrastructure/database/index.js.
+ * All new code should import from src/database/client.ts.
  */
-export { connectDB, disconnectDB } from "./mongodb/index.ts";
-export { default } from "./mongodb/connection.ts";
+export { connectDB, disconnectDB } from "../../database/client.ts";
+export { default } from "../../database/client.ts";

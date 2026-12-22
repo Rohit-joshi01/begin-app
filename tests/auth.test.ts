@@ -1,32 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import cookieParser from "cookie-parser";
-import express from "express";
 import jwt from "jsonwebtoken";
 import request from "supertest";
+import app from "../src/app.ts";
 import { getDb } from "../src/database/client.ts";
 import { users } from "../src/database/schema/index.ts";
-import authRoutes from "../src/modules/auth/auth.routes.ts";
 import * as authService from "../src/modules/auth/auth.service.ts";
-import authRepository from "../src/modules/auth/auth.turso.repository.ts";
+import authRepository from "../src/modules/auth/auth.repository.ts";
+import profileRepository from "../src/modules/profiles/profile.repository.ts";
 import { startTestDb, stopTestDb } from "./helpers/testDb.ts";
 
 /**
- * Runs the real auth service and /me endpoint on the Turso repository.
- * Profiles are still on MongoDB, so they are replaced with an empty profile.
+ * Accounts: the repository, signing up and logging in, and staying logged in.
  */
 
-vi.mock("../src/modules/auth/auth.repository.ts", () => import("../src/modules/auth/auth.turso.repository.ts"));
-vi.mock("../src/modules/profiles/profile.repository.ts", () => {
-  const profile = { fullName: "Asha Rao", isOnboarded: false };
-  return { default: { create: async () => profile, findByUserId: async () => profile } };
-});
-
 const PASSWORD = "password123";
-
-// Only the auth routes, because the full app still loads profiles from MongoDB
-const app = express();
-app.use(cookieParser());
-app.use("/api/auth", authRoutes);
 
 beforeAll(async () => {
   await startTestDb();
@@ -95,7 +82,7 @@ describe("auth repository", () => {
   });
 });
 
-describe("auth service on Turso", () => {
+describe("auth service", () => {
   it("signs up and logs in with the same account", async () => {
     const signup = await authService.register("asha@college.edu", PASSWORD);
     const login = await authService.login("asha@college.edu", PASSWORD);
@@ -133,7 +120,7 @@ describe("auth service on Turso", () => {
 
   it("refuses an inactive account", async () => {
     const { user } = await authService.register("asha@college.edu", PASSWORD);
-    await authRepository.updateById(String(user._id), { isActive: false });
+    await authRepository.updateById(user._id, { isActive: false });
     await expect(authService.login("asha@college.edu", PASSWORD)).rejects.toMatchObject({ statusCode: 403 });
   });
 });
@@ -159,5 +146,23 @@ describe("GET /api/auth/me", () => {
     const invalid = await request(app as any).get("/api/auth/me").set("Cookie", "token=not-a-token");
     expect(invalid.status).toBe(401);
     expect(invalid.headers["set-cookie"]?.[0]).toContain("token=;");
+  });
+});
+
+describe("login middleware", () => {
+  it("reports a database problem instead of treating the user as logged out", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { token } = await authService.register("asha@college.edu", PASSWORD);
+    vi.spyOn(profileRepository, "findByUserId").mockRejectedValue(new Error("Something went wrong."));
+
+    const failed = await request(app as any).get("/api/startup/api").set("Cookie", `token=${token}`);
+    expect(failed.status).toBe(500);
+    expect(failed.headers.location).toBeUndefined();
+  });
+
+  it("treats an invalid token as logged out", async () => {
+    const res = await request(app as any).get("/profile").set("Cookie", "token=not-a-token");
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("/auth/login");
   });
 });
