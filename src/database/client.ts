@@ -1,16 +1,19 @@
 import { createClient, type Client } from "@libsql/client";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import config from "../config/env.ts";
+import * as schema from "./schema/index.ts";
 
 /**
  * Turso (libSQL) connection shared by the whole app.
  * The server connects once on startup; repositories then call getDb().
  */
 
-let client: Client | null = null;
-let db: LibSQLDatabase | null = null;
+export type Database = LibSQLDatabase<typeof schema>;
 
-export const connectDB = async (customUrl: string | null = null): Promise<LibSQLDatabase> => {
+let client: Client | null = null;
+let db: Database | null = null;
+
+export const connectDB = async (customUrl: string | null = null): Promise<Database> => {
   try {
     const url = customUrl || config.database.tursoUrl;
     const authToken = config.database.tursoAuthToken;
@@ -25,7 +28,7 @@ export const connectDB = async (customUrl: string | null = null): Promise<LibSQL
     // Connecting again replaces the old connection instead of leaking it
     client?.close();
     client = createClient({ url, authToken: authToken || undefined });
-    db = drizzle(client);
+    db = drizzle(client, { schema });
 
     // createClient does not contact the database, so check that it really answers
     await client.execute("SELECT 1");
@@ -50,7 +53,7 @@ export const disconnectDB = async (): Promise<void> => {
   console.log("Turso connection closed cleanly.");
 };
 
-export const getDb = (): LibSQLDatabase => {
+export const getDb = (): Database => {
   if (!db) {
     throw new Error("Database is not connected. Call connectDB() first.");
   }

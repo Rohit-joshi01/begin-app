@@ -1,12 +1,13 @@
-import "dotenv/config";
 import { defineConfig } from "drizzle-kit";
+import config from "./src/config/env.ts";
 
 export default defineConfig({
-  schema: "./src/database/postgres/schema/index.ts",
-  out: "./src/database/postgres/migrations",
-  dialect: "postgresql",
+  schema: "./src/database/schema/index.ts",
+  out: "./src/database/migrations",
+  dialect: "turso",
   dbCredentials: {
-    url: process.env.DATABASE_URL ?? "",
+    url: config.database.tursoUrl,
+    authToken: config.database.tursoAuthToken || undefined,
   },
   verbose: true,
   strict: true,
