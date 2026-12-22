@@ -1,0 +1,60 @@
+import { createClient, type Client } from "@libsql/client";
+import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
+import config from "../config/env.ts";
+
+/**
+ * Turso (libSQL) connection shared by the whole app.
+ * The server connects once on startup; repositories then call getDb().
+ */
+
+let client: Client | null = null;
+let db: LibSQLDatabase | null = null;
+
+export const connectDB = async (customUrl: string | null = null): Promise<LibSQLDatabase> => {
+  try {
+    const url = customUrl || config.database.tursoUrl;
+    const authToken = config.database.tursoAuthToken;
+
+    if (!url) {
+      throw new Error("TURSO_DATABASE_URL is not defined in environment variables");
+    }
+    if (url.startsWith("libsql:") && !authToken) {
+      throw new Error("TURSO_AUTH_TOKEN is required for a remote Turso database");
+    }
+
+    // Connecting again replaces the old connection instead of leaking it
+    client?.close();
+    client = createClient({ url, authToken });
+    db = drizzle(client);
+
+    // createClient does not contact the database, so check that it really answers
+    await client.execute("SELECT 1");
+
+    console.log(`Turso Connected: ${url.split("?")[0]}`);
+    return db;
+  } catch (error: any) {
+    client?.close();
+    client = null;
+    db = null;
+    console.error(`Turso Connection Error: ${error.message}`);
+    throw error;
+  }
+};
+
+export const disconnectDB = async (): Promise<void> => {
+  if (!client) return;
+
+  client.close();
+  client = null;
+  db = null;
+  console.log("Turso connection closed cleanly.");
+};
+
+export const getDb = (): LibSQLDatabase => {
+  if (!db) {
+    throw new Error("Database is not connected. Call connectDB() first.");
+  }
+  return db;
+};
+
+export default connectDB;
