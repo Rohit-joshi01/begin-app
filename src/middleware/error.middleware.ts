@@ -27,7 +27,7 @@ export const errorHandler = (err: any, req: Request, res: Response, next: NextFu
   }
 
   // 2. Operational / Application Errors
-  const statusCode = err.statusCode || (err.name === "CastError" ? 400 : 500);
+  const statusCode = err.statusCode || 500;
   const errorCode = err.code || (statusCode === 404 ? "NOT_FOUND" : statusCode === 401 ? "UNAUTHORIZED" : statusCode === 403 ? "FORBIDDEN" : "INTERNAL_ERROR");
   const message = err.message || "An unexpected error occurred.";
 

@@ -2,22 +2,6 @@ Community for student founders built using [EJS](https://ejs.co/) and [Node.js](
 
 ## Getting Started
 
-First, run the development server:
-
-```bash
-npm run dev
-
-```
-
-Open [http://localhost:8000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `index.js`. The page auto-updates as you edit the file.
-
-
-
-
-## Getting Started
-
 ### 1. Install dependencies
 
 ```bash
@@ -47,14 +31,6 @@ npm run seed          # Optional sample data
 
 For a Turso cloud database, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in `.env` first.
 
-If you have data in the old MongoDB database, copy it once instead of running the seed. Stop the app first:
-
-```bash
-docker compose up -d mongodb
-npm run db:copy -- --dry-run    # Shows what would be copied
-npm run db:copy
-```
-
 ### 4. Run the development servers
 
 Run the backend and frontend in separate terminals:
@@ -68,6 +44,8 @@ npm run dev
 # Terminal 2 — Web app (React Router dev server)
 cd web && npm run dev
 ```
+
+Open [http://localhost:8000](http://localhost:8000) for the backend's own pages, or the address the web app prints. The backend restarts by itself when you edit a file in `src/`. How the code is organized is described in [docs/backend-architecture.md](docs/backend-architecture.md).
 
 ### 5. Production
 

@@ -11,7 +11,8 @@ declare namespace NodeJS {
     [key: string]: string | undefined;
     NODE_ENV?: string;
     PORT?: string;
-    MONGO_URI?: string;
+    TURSO_DATABASE_URL?: string;
+    TURSO_AUTH_TOKEN?: string;
     JWT_SECRET?: string;
     OTP_SECRET?: string;
     RESEND_API_KEY?: string;

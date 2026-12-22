@@ -14,7 +14,6 @@ export default defineConfig({
       "tests/profiles.test.ts",
       "tests/startups.test.ts",
       "tests/discovery.test.ts",
-      "tests/copy-from-mongo.test.ts",
       "shared/schemas.test.ts",
     ],
   },

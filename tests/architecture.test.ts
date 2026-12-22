@@ -93,11 +93,11 @@ async function runArchitectureTests(): Promise<void> {
   const homeModule = await import("../src/modules/home/index.ts");
   assert.ok(homeModule.homeRoutes, "Home module must export homeRoutes");
 
-  // 4. Verify the app no longer loads MongoDB (only the one-time copy command does)
+  // 4. Verify the app only uses Turso, not the old databases
   const appFiles = readdirSync("src", { recursive: true }).map(String).filter((file) => file.endsWith(".ts"));
   for (const file of appFiles) {
-    const usesMongo = readFileSync(path.join("src", file), "utf8").includes('from "mongoose"');
-    assert.strictEqual(usesMongo, false, `${file} must not use Mongoose`);
+    const usesOldDatabase = /from "(mongoose|pg)"/.test(readFileSync(path.join("src", file), "utf8"));
+    assert.strictEqual(usesOldDatabase, false, `${file} must not use MongoDB or Postgres`);
   }
 
   console.log("PASS: Architecture, route registration, and compatibility tests succeeded!");

@@ -20,7 +20,6 @@
     "tests/**/*",
     "*.ts",
     "controllers/**/*.ts",
-    "models/**/*.ts",
     "routes/**/*.ts",
     "services/**/*.ts",
     "middlewares/**/*.ts",

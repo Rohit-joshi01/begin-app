@@ -10,6 +10,3 @@ process.env.NODE_ENV = "test";
 // No Turso database by default. Tests open their own with startTestDb().
 process.env.TURSO_DATABASE_URL = "";
 process.env.TURSO_AUTH_TOKEN = "";
-
-// Only the one-time copy command still uses MongoDB, and no test connects to it.
-process.env.MONGO_URI = "";

@@ -12,15 +12,12 @@
     "seed": "tsx database/seed.ts",
     "test": "tsx tests/architecture.test.ts && tsx tests/views.test.ts && tsx tests/validation.test.ts && tsx tests/integration.test.ts",
     "test:unit": "vitest run",
-    "test:postgres": "tsx tests/postgres.test.ts",
     "typecheck": "tsc --noEmit",
-    "typecheck:db": "tsc --noEmit",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:check": "drizzle-kit check",
-    "db:studio": "drizzle-kit studio",
-    "db:copy": "tsx database/copy-to-turso.ts"
+    "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
@@ -31,12 +28,8 @@
     "drizzle-orm": "^0.45.4",
     "ejs": "^7.0.2",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.5",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.12.2",
     "multer": "^2.5.0",
-    "nodemon": "^3.1.14",
-    "pg": "^8.23.1",
     "resend": "^6.39.0",
     "tailwindcss": "^4.3.5",
     "zod": "^4.6.7"
@@ -45,7 +38,6 @@
     "@eslint/js": "^10.0.1",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^26.6.6",
-    "@types/pg": "^8.23.1",
     "@types/supertest": "^6.0.3",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.16.0",
