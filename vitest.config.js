@@ -11,6 +11,7 @@ export default defineConfig({
       "tests/schema.test.ts",
       "tests/testDb.test.ts",
       "tests/auth-turso.test.ts",
+      "tests/copy-from-mongo.test.ts",
       "shared/schemas.test.ts",
     ],
   },
