@@ -10,6 +10,7 @@ export default defineConfig({
       "tests/turso.test.ts",
       "tests/schema.test.ts",
       "tests/testDb.test.ts",
+      "tests/auth-turso.test.ts",
       "shared/schemas.test.ts",
     ],
   },

@@ -81,8 +81,15 @@ export const getCurrentUser = async (req: Request, res: Response) => {
     return res.status(401).json({ success: false, message: "Unauthorized" });
   }
 
+  let decoded: { userId: string };
   try {
-    const decoded = jwt.verify(token, config.jwt.secret) as { userId: string };
+    decoded = jwt.verify(token, config.jwt.secret) as { userId: string };
+  } catch {
+    res.clearCookie("token");
+    return res.status(401).json({ success: false, message: "Unauthorized" });
+  }
+
+  try {
     const user = await authRepository.findById(decoded.userId);
 
     if (!user || !user.isActive) {
@@ -137,8 +144,8 @@ export const getCurrentUser = async (req: Request, res: Response) => {
       },
     });
   } catch {
-    res.clearCookie("token");
-    return res.status(401).json({ success: false, message: "Unauthorized" });
+    // The login is still valid, so keep the cookie and let the user try again
+    return res.status(500).json({ success: false, message: "Could not load your account. Please try again." });
   }
 };
 

@@ -8,8 +8,11 @@
 
 /**
  * Base class for all database-layer errors.
+ * Controllers use statusCode for the HTTP response, like they do for AppError.
  */
 export class DatabaseError extends Error {
+  public statusCode = 500;
+
   constructor(message: string) {
     super(message);
     this.name = "DatabaseError";
@@ -23,6 +26,8 @@ export class DatabaseError extends Error {
  * Thrown when a lookup by ID or filter returns no document.
  */
 export class RecordNotFoundError extends DatabaseError {
+  public statusCode = 404;
+
   constructor(message = "Record not found.") {
     super(message);
     this.name = "RecordNotFoundError";
@@ -33,6 +38,8 @@ export class RecordNotFoundError extends DatabaseError {
  * Thrown when an insert or update would violate a unique constraint.
  */
 export class DuplicateRecordError extends DatabaseError {
+  public statusCode = 409;
+
   constructor(message = "A record with the given identifier already exists.") {
     super(message);
     this.name = "DuplicateRecordError";
