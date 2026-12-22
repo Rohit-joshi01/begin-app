@@ -2,6 +2,7 @@ import profileRepository, { type ProfileChanges } from "./profile.repository.ts"
 import { generateId } from "../../shared/utils/id.utils.ts";
 import { NotFoundError, BadRequestError } from "../../shared/errors/index.ts";
 import type { IProfile, IPrivacySettings, PastWorkLinkType } from "../../shared/types/database.types.ts";
+import type { PastWorkInput } from "./profile.validation.ts";
 
 /**
  * Profile service managing builder profile data, past work portfolios,
@@ -87,12 +88,15 @@ export async function updateProfile(userId: string, updateData: any): Promise<IP
   const fields = [
     "fullName",
     "college",
+    "city",
     "year",
     "branch",
     "bio",
     "avatarUrl",
     "role",
     "weeklyHoursAvailable",
+    "hoursPerWeek",
+    "currentGoal",
     "isOnboarded",
   ] as const;
 
@@ -112,6 +116,7 @@ export async function updateProfile(userId: string, updateData: any): Promise<IP
 
   if (updateData.skills !== undefined) {
     changes.skills = sanitizeStringList(updateData.skills);
+    changes.joinerDetails = { ...profile.joinerDetails, skills: changes.skills };
   }
 
   if (updateData.interests !== undefined) {
@@ -120,6 +125,11 @@ export async function updateProfile(userId: string, updateData: any): Promise<IP
 
   if (updateData.lookingFor !== undefined) {
     changes.lookingFor = sanitizeStringList(updateData.lookingFor);
+  }
+
+  if (updateData.pastWork !== undefined) {
+    const createdAt = new Date().toISOString();
+    changes.pastWork = updateData.pastWork.map((work: PastWorkInput) => ({ ...work, _id: generateId(), createdAt }));
   }
 
   if (updateData.socialLinks) {
@@ -135,6 +145,14 @@ export async function updateProfile(userId: string, updateData: any): Promise<IP
     changes.founderDetails = {
       startupName: (updateData.founderDetails.startupName || profile.founderDetails?.startupName || "").trim(),
       stage: (updateData.founderDetails.stage || profile.founderDetails?.stage || "").trim(),
+    };
+  }
+
+  // The edit form sends these two on their own, and empty text clears them
+  if (updateData.startupName !== undefined || updateData.stage !== undefined) {
+    changes.founderDetails = {
+      startupName: updateData.startupName ?? profile.founderDetails.startupName,
+      stage: updateData.stage ?? profile.founderDetails.stage,
     };
   }
 

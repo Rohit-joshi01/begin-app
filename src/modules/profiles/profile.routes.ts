@@ -42,6 +42,7 @@ router.get("/api/:id", requireAuth, validate({ params: profileIdParamSchema }), 
 // Direct aliases for when mounted under /api/profile
 router.get("/me", requireAuth, getMyProfileApi);
 router.put("/me", requireAuth, validate({ body: updateProfileSchema }), updateProfileApi);
+router.patch("/me", requireAuth, validate({ body: updateProfileSchema }), updateProfileApi);
 router.post("/avatar", requireAuth, avatarUpload.single("avatar"), uploadAvatarApi);
 router.post("/past-work", requireAuth, validate({ body: pastWorkSchema }), addPastWorkApi);
 router.delete("/past-work/:workId", requireAuth, validate({ params: workIdParamSchema }), deletePastWorkApi);

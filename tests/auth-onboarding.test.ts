@@ -134,4 +134,79 @@ describe("Auth, /me, Onboarding, and Companion API", () => {
     expect(meAfter.body.user.profile.companionPromptSeen).toBe(true);
     expect(isId(meAfter.body.user.id)).toBe(true);
   });
+
+  describe("PATCH /api/profile/me", () => {
+    const editProfile = (body: object) =>
+      agent.patch("/api/profile/me").set("Cookie", authCookie).send(body);
+
+    const myProfile = async () => {
+      const res = await agent.get("/api/auth/me").set("Cookie", authCookie);
+      return res.body.user.profile;
+    };
+
+    // Everything the edit form of the web app sends for a founder
+    const EDITED = {
+      role: "BOTH",
+      fullName: "Aarav M",
+      college: "BITS Pilani",
+      city: "Jaipur",
+      branch: "Design",
+      year: "Fourth year",
+      skills: ["Figma", "Go"],
+      hoursPerWeek: 12,
+      currentGoal: "Finding first users",
+      bio: "I build things for my campus.",
+      pastWork: [{ title: "Portfolio", url: "https://example.com", linkType: "Portfolio", description: "" }],
+    };
+
+    it("saves every field of the edit form", async () => {
+      const res = await editProfile({ ...EDITED, startupName: "CampusCart", stage: "Launched" });
+      expect(res.status).toBe(200);
+      expect(res.body.profile.bio).toBe(EDITED.bio);
+
+      const profile = await myProfile();
+      expect(profile).toMatchObject({
+        ...EDITED,
+        founderDetails: { startupName: "CampusCart", stage: "Launched" },
+        joinerDetails: { skills: ["Figma", "Go"] },
+      });
+      expect(isId(profile.pastWork[0]._id)).toBe(true);
+    });
+
+    it("keeps what is not sent", async () => {
+      await editProfile({ role: "JOINER", bio: "Now a builder." });
+      expect(await myProfile()).toMatchObject({
+        ...EDITED,
+        role: "JOINER",
+        bio: "Now a builder.",
+        founderDetails: { startupName: "CampusCart", stage: "Launched" },
+      });
+
+      await editProfile({ stage: "Users" });
+      expect((await myProfile()).founderDetails).toEqual({ startupName: "CampusCart", stage: "Users" });
+    });
+
+    it("clears what is sent empty", async () => {
+      const empty = { city: "", bio: "", currentGoal: "", hoursPerWeek: null, pastWork: [] };
+      const res = await editProfile({ ...empty, startupName: "", stage: "" });
+      expect(res.status).toBe(200);
+
+      const profile = await myProfile();
+      expect(profile).toMatchObject({ ...empty, founderDetails: { startupName: "", stage: "" } });
+      expect(profile.pastWork).toEqual([]);
+    });
+
+    it.each([
+      ["a bio that is too long", { bio: "a".repeat(281) }],
+      ["an unknown stage", { stage: "Bought by Google" }],
+      ["a project without a link", { pastWork: [{ title: "Portfolio", url: "" }] }],
+      ["too many projects", { pastWork: Array(11).fill(EDITED.pastWork[0]) }],
+    ])("rejects %s and saves nothing", async (_, change) => {
+      const before = await myProfile();
+      const res = await editProfile({ fullName: "Someone Else", ...change });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBeTruthy();
+      expect(await myProfile()).toEqual(before);
+    });
+  });
 });
