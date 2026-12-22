@@ -54,6 +54,14 @@ describe("Turso connection", () => {
     await disconnectDB();
   });
 
+  it("falls back to a local file in development only", async () => {
+    for (const [env, url] of [["development", "file:local.db"], ["test", ""], ["production", ""]]) {
+      await loadClient({ NODE_ENV: env });
+      const { default: config } = await import("../src/config/env.ts");
+      expect(config.database.tursoUrl, env).toBe(url);
+    }
+  });
+
   it("refuses to start in production without a URL", async () => {
     const { connectDB } = await loadClient({ NODE_ENV: "production" });
     await expect(connectDB()).rejects.toThrow(/TURSO_DATABASE_URL is not defined/);

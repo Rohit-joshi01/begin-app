@@ -1,13 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { migrate } from "drizzle-orm/libsql/migrator";
-import { connectDB, disconnectDB, type Database } from "../src/database/client.ts";
+import type { Database } from "../src/database/client.ts";
 import { blocks, follows, profiles, startupMembers, startups, users } from "../src/database/schema/index.ts";
 import { generateId } from "../src/shared/utils/id.utils.ts";
+import { startTestDb, stopTestDb } from "./helpers/testDb.ts";
 
 /**
- * Checks the Turso tables by running the real migrations on an in-memory
- * database, so no real data is ever touched.
+ * Checks the Turso tables that the real migrations create.
  */
 
 let db: Database;
@@ -29,15 +28,10 @@ async function errorCode(query: PromiseLike<unknown>): Promise<string | undefine
 }
 
 beforeAll(async () => {
-  vi.spyOn(console, "log").mockImplementation(() => {});
-  db = await connectDB(":memory:");
-  await migrate(db, { migrationsFolder: "src/database/migrations" });
+  db = await startTestDb();
 });
 
-afterAll(async () => {
-  await disconnectDB();
-  vi.restoreAllMocks();
-});
+afterAll(stopTestDb);
 
 describe("ids", () => {
   it("look like the existing MongoDB ids and sort in creation order", () => {

@@ -1,3 +1,4 @@
+import "./setup.ts"; // must stay first, before the app reads its settings
 import assert from "node:assert";
 import mongoose from "mongoose";
 import { connectDB, disconnectDB } from "../src/infrastructure/database/connection.ts";

@@ -20,9 +20,10 @@ const envSchema = z.object({
 
 const parsedEnv = envSchema.parse(process.env);
 
-// Local SQLite file for development. Production gets no fallback, so a missing
-// URL can never quietly write real data to a file on the server.
-const defaultTursoUrl = parsedEnv.NODE_ENV === "production" ? "" : "file:local.db";
+// Local SQLite file, for development only. Production gets no fallback, so a
+// missing URL can never quietly write real data to a file on the server, and
+// tests get none, so they can never touch your development data.
+const defaultTursoUrl = parsedEnv.NODE_ENV === "development" ? "file:local.db" : "";
 
 /**
  * Interface describing database connection settings.
