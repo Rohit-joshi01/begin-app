@@ -18,13 +18,13 @@ export const connectDB = async (customUrl: string | null = null): Promise<LibSQL
     if (!url) {
       throw new Error("TURSO_DATABASE_URL is not defined in environment variables");
     }
-    if (url.startsWith("libsql:") && !authToken) {
+    if (/^(libsql|https|wss):/.test(url) && !authToken) {
       throw new Error("TURSO_AUTH_TOKEN is required for a remote Turso database");
     }
 
     // Connecting again replaces the old connection instead of leaking it
     client?.close();
-    client = createClient({ url, authToken });
+    client = createClient({ url, authToken: authToken || undefined });
     db = drizzle(client);
 
     // createClient does not contact the database, so check that it really answers

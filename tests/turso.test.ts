@@ -1,9 +1,11 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 
 /**
- * Turso connection tests. They only use in-memory databases and an address
- * that refuses connections, so no real database is ever touched.
+ * Turso connection tests. They only use in-memory databases and local
+ * addresses, so no real database is ever touched.
  */
 
 /** Loads a fresh copy of the client with the given environment. */
@@ -57,9 +59,29 @@ describe("Turso connection", () => {
     await expect(connectDB()).rejects.toThrow(/TURSO_DATABASE_URL is not defined/);
   });
 
-  it("refuses a remote database without a token", async () => {
-    const { connectDB } = await loadClient({ TURSO_DATABASE_URL: "libsql://example.turso.io" });
+  it.each(["libsql", "https", "wss"])("refuses a remote %s:// database without a token", async (scheme) => {
+    const { connectDB } = await loadClient({ TURSO_DATABASE_URL: `${scheme}://example.invalid` });
     await expect(connectDB()).rejects.toThrow(/TURSO_AUTH_TOKEN is required/);
+  });
+
+  it("sends no authorization header when there is no token", async () => {
+    const sentHeaders: (string | undefined)[] = [];
+    const server = createServer((req, res) => {
+      sentHeaders.push(req.headers.authorization);
+      res.writeHead(500).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+    try {
+      const { connectDB } = await loadClient();
+      const { port } = server.address() as AddressInfo;
+      await expect(connectDB(`http://127.0.0.1:${port}`)).rejects.toThrow();
+      expect(sentHeaders.length).toBeGreaterThan(0);
+      expect(sentHeaders.every((header) => header === undefined)).toBe(true);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it("fails when the database cannot be reached, and stays disconnected", async () => {
