@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import jwt from "jsonwebtoken";
+import { sql } from "drizzle-orm";
 import request from "supertest";
 import app from "../src/app.ts";
 import { getDb } from "../src/database/client.ts";
-import { users } from "../src/database/schema/index.ts";
+import { profiles, users } from "../src/database/schema/index.ts";
 import * as authService from "../src/modules/auth/auth.service.ts";
 import authRepository from "../src/modules/auth/auth.repository.ts";
 import profileRepository from "../src/modules/profiles/profile.repository.ts";
@@ -104,6 +105,37 @@ describe("auth service", () => {
     expect(await getDb().$count(users)).toBe(1);
   });
 
+  it("leaves no half-made account behind when the profile can't be saved", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const signups = [
+      () => authService.register("asha@college.edu", PASSWORD),
+      () => authService.authenticateWithGoogle({ sub: "google-1", email: "dev@college.edu", name: "Dev Shah" }),
+    ];
+
+    await getDb().run(sql`CREATE TRIGGER no_profiles BEFORE INSERT ON profiles BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+    try {
+      for (const signup of signups) await expect(signup()).rejects.toMatchObject({ statusCode: 500 });
+      expect(await getDb().$count(users)).toBe(0);
+    } finally {
+      await getDb().run(sql`DROP TRIGGER no_profiles`);
+    }
+
+    // Trying again works, instead of saying that the account already exists
+    for (const signup of signups) expect(await signup()).toMatchObject({ nextStep: "/onboarding/role" });
+    expect(await getDb().$count(profiles)).toBe(2);
+  });
+
+  it("fills in the name and picture from Google", async () => {
+    const google = { sub: "google-1", email: "Dev@college.edu", name: "Dev Shah", picture: "https://example.com/dev.png" };
+    const { user } = await authService.authenticateWithGoogle(google);
+    expect(user).toMatchObject({ email: "dev@college.edu", googleId: "google-1", isEmailVerified: true });
+    expect(await profileRepository.findByUserId(user._id)).toMatchObject({ fullName: "Dev Shah", avatarUrl: google.picture });
+
+    const again = await authService.authenticateWithGoogle(google);
+    expect(again.user._id).toBe(user._id);
+    expect(await getDb().$count(profiles)).toBe(1);
+  });
+
   it("links a Google sign-in to an existing account", async () => {
     const signup = await authService.register("asha@college.edu", PASSWORD);
     const google = await authService.authenticateWithGoogle({
@@ -158,6 +190,20 @@ describe("login middleware", () => {
     const failed = await request(app as any).get("/api/startup/api").set("Cookie", `token=${token}`);
     expect(failed.status).toBe(500);
     expect(failed.headers.location).toBeUndefined();
+  });
+
+  it("logs out someone whose account is not in this database", async () => {
+    const { user, token } = await authService.register("asha@college.edu", PASSWORD);
+    const cookie = `token=${token}`;
+
+    // An account without a profile still counts, and gets a new one
+    await getDb().delete(profiles);
+    expect((await request(app as any).get("/profile/api/me").set("Cookie", cookie)).body.profile.userId._id).toBe(user._id);
+
+    await getDb().delete(users);
+    const page = await request(app as any).get("/onboarding/role").set("Cookie", cookie);
+    expect(page.headers.location).toBe("/auth/login");
+    expect(page.headers["set-cookie"]?.[0]).toContain("token=;");
   });
 
   it("treats an invalid token as logged out", async () => {

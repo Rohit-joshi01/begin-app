@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import config from "../config/env.ts";
+import authRepository from "../modules/auth/auth.repository.ts";
 import profileRepository from "../modules/profiles/profile.repository.ts";
 
 /**
@@ -26,6 +27,13 @@ export const attachUser = async (req: Request, res: Response, next: NextFunction
   // error, because the user is still logged in.
   try {
     const profile = await profileRepository.findByUserId(decoded.userId);
+
+    // The account is gone, for example because the app now uses another database
+    if (!profile && !(await authRepository.findById(decoded.userId))) {
+      res.clearCookie("token");
+      return next();
+    }
+
     req.user = decoded;
     res.locals.user = {
       ...decoded,

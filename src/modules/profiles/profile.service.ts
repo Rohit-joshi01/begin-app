@@ -34,12 +34,9 @@ function sanitizeStringList(input: any): string[] {
     .filter(Boolean);
 }
 
-export async function getProfileByUserId(userId: string): Promise<IProfile | null> {
+export async function getProfileByUserId(userId: string): Promise<IProfile> {
   const profile = await profileRepository.refresh(userId, true);
-  if (profile) return profile;
-
-  await profileRepository.create({ userId });
-  return profileRepository.findByUserId(userId, true);
+  return profile || profileRepository.findOrCreate({ userId }, true);
 }
 
 export async function getPublicProfileById(

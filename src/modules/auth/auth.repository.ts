@@ -1,7 +1,8 @@
 import { eq, getTableColumns } from "drizzle-orm";
 import { getDb } from "../../database/client.ts";
 import { runQuery } from "../../database/run-query.ts";
-import { users, type NewUser, type User } from "../../database/schema/index.ts";
+import { profiles, users, type NewProfile, type NewUser, type User } from "../../database/schema/index.ts";
+import { generateId } from "../../shared/utils/id.utils.ts";
 import { sanitizeEmail } from "../../shared/utils/string.utils.ts";
 
 /**
@@ -71,6 +72,28 @@ export async function create(data: NewUser): Promise<Account> {
 }
 
 /**
+ * Insert a new account together with its profile. Both are saved or neither is,
+ * so a failed signup can simply be tried again.
+ */
+export async function createWithProfile(
+  data: NewUser,
+  profile: Omit<NewProfile, "userId">
+): Promise<Account> {
+  const _id = generateId();
+  const [[account]] = await runQuery(
+    getDb().batch([
+      getDb()
+        .insert(users)
+        .values({ ...data, _id, email: sanitizeEmail(data.email) })
+        .returning(accountColumns),
+      getDb().insert(profiles).values({ ...profile, userId: _id }),
+    ]),
+    EMAIL_TAKEN
+  );
+  return account;
+}
+
+/**
  * Update some fields of an account and return the result.
  */
 export async function updateById(
@@ -91,6 +114,7 @@ const authRepository = {
   findByEmailWithPassword,
   findByGoogleIdOrEmail,
   create,
+  createWithProfile,
   updateById,
 };
 

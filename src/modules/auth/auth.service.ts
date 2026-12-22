@@ -42,18 +42,16 @@ export const register = async (
 
   const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
 
-  const user = await authRepository.create({
-    email,
-    passwordHash,
-    isEmailVerified: true,          // treat signup itself as verification
-    emailVerifiedAt: new Date(),
-  });
-
-  const profile = await profileRepository.create({
-    userId: user._id,
-    fullName: "",
-    avatarUrl: "/images/default.svg",
-  });
+  const user = await authRepository.createWithProfile(
+    {
+      email,
+      passwordHash,
+      isEmailVerified: true,          // treat signup itself as verification
+      emailVerifiedAt: new Date(),
+    },
+    { fullName: "", avatarUrl: "/images/default.svg" }
+  );
+  const profile = await profileRepository.refresh(user._id);
 
   const token = generateAuthToken(user);
   const isOnboarded = Boolean(profile?.isOnboarded);
@@ -125,13 +123,19 @@ export const authenticateWithGoogle = async (googleUser: any): Promise<AuthSessi
   let user: IAuth | null = await authRepository.findByGoogleIdOrEmail(googleUser.sub, email);
 
   if (!user) {
-    user = await authRepository.create({
-      email,
-      googleId: googleUser.sub,
-      isEmailVerified: true,
-      emailVerifiedAt: new Date(),
-      profileImageUrl: googleUser.picture || "/images/default.svg",
-    });
+    user = await authRepository.createWithProfile(
+      {
+        email,
+        googleId: googleUser.sub,
+        isEmailVerified: true,
+        emailVerifiedAt: new Date(),
+        profileImageUrl: googleUser.picture || "/images/default.svg",
+      },
+      {
+        fullName: googleUser.name || "",
+        avatarUrl: googleUser.picture || "/images/default.svg",
+      }
+    );
   } else {
     if (!user.isActive) {
       throw new ForbiddenError("Your account is currently inactive.");
@@ -154,9 +158,10 @@ export const authenticateWithGoogle = async (googleUser: any): Promise<AuthSessi
     }
   }
 
-  let profile = await profileRepository.findByUserId(user._id);
+  let profile = await profileRepository.refresh(user._id);
   if (!profile) {
-    profile = await profileRepository.create({
+    // An older account without a profile
+    profile = await profileRepository.findOrCreate({
       userId: user._id,
       fullName: googleUser.name || "",
       avatarUrl: googleUser.picture || "/images/default.svg",

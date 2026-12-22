@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { getDb } from "../src/database/client.ts";
 import { profiles, users } from "../src/database/schema/index.ts";
@@ -78,6 +78,28 @@ describe("profile repository", () => {
     expect(await storedKeys()).toEqual({ cityKey: "new delhi", skillKeys: ["figma"] });
   });
 
+  it("keeps the search keys right when two edits overlap", async () => {
+    await profileRepository.create({ userId });
+    const { $client } = getDb() as any;
+    const execute = $client.execute.bind($client);
+
+    // Hold back the first edit's search keys until a second edit is finished
+    let isHeld = false;
+    const slow = vi.spyOn($client, "execute").mockImplementation(async (query: any) => {
+      if (!isHeld && /^update .*"city_key"/.test(query.sql)) {
+        isHeld = true;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await profileRepository.updateByUserId(userId, { skills: ["Go"] });
+      }
+      return execute(query);
+    });
+    await profileRepository.updateByUserId(userId, { city: "Pune" });
+    slow.mockRestore();
+
+    expect(isHeld).toBe(true);
+    expect(await storedKeys()).toEqual({ cityKey: "pune", skillKeys: ["go"] });
+  });
+
   it("returns null when there is no profile to change", async () => {
     expect(await profileRepository.updateByUserId(userId, { bio: "Hi" })).toBeNull();
     expect(await profileRepository.refresh(userId)).toBeNull();
@@ -89,6 +111,12 @@ describe("profile service", () => {
   it("creates a missing profile the first time it is opened", async () => {
     const profile = await profileService.getProfileByUserId(userId);
     expect(profile?.userId).toMatchObject({ email: "asha@college.edu" });
+    expect(await getDb().$count(profiles)).toBe(1);
+  });
+
+  it("creates a missing profile only once when it is opened several times at once", async () => {
+    const opened = await Promise.all(Array.from({ length: 5 }, () => profileService.getProfileByUserId(userId)));
+    expect(new Set(opened.map((profile) => profile?._id)).size).toBe(1);
     expect(await getDb().$count(profiles)).toBe(1);
   });
 

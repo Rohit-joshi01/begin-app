@@ -1,4 +1,4 @@
-import { asc, eq, type SQL } from "drizzle-orm";
+import { and, asc, eq, type SQL } from "drizzle-orm";
 import { getDb } from "../../database/client.ts";
 import { runQuery } from "../../database/run-query.ts";
 import { profiles, startupMembers, type NewProfile } from "../../database/schema/index.ts";
@@ -90,12 +90,13 @@ export async function refresh(userId: string, populateAuth = false): Promise<IPr
     ([field, value]) => JSON.stringify(value) === JSON.stringify(row[field as keyof typeof current])
   );
   if (!isUpToDate) {
-    // Not an edit by the user, so updatedAt stays the same
+    // Not an edit by the user, so updatedAt stays the same. If it changed since
+    // the profile was read, a newer edit is recalculating these columns itself.
     await runQuery(
       getDb()
         .update(profiles)
         .set({ ...current, updatedAt: row.updatedAt })
-        .where(eq(profiles.userId, userId))
+        .where(and(eq(profiles.userId, userId), eq(profiles.updatedAt, row.updatedAt)))
     );
   }
 
@@ -108,6 +109,15 @@ export async function refresh(userId: string, populateAuth = false): Promise<IPr
 export async function create(data: NewProfile): Promise<IProfile> {
   await runQuery(getDb().insert(profiles).values(data), "This account already has a profile.");
   return (await refresh(data.userId)) as IProfile;
+}
+
+/**
+ * Return the account's profile, creating it first if it doesn't exist. Safe to
+ * call twice at once: the second call finds the profile the first one made.
+ */
+export async function findOrCreate(data: NewProfile, populateAuth = false): Promise<IProfile> {
+  await runQuery(getDb().insert(profiles).values(data).onConflictDoNothing({ target: profiles.userId }));
+  return (await refresh(data.userId, populateAuth)) as IProfile;
 }
 
 /**
@@ -168,6 +178,7 @@ const profileRepository = {
   findMany,
   refresh,
   create,
+  findOrCreate,
   updateByUserId,
   upsertByUserId,
   addPastWork,
